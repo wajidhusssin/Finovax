@@ -1,0 +1,83 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Public Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-dark-main: #0B1220;
+  --color-dark-sidebar: #0A101C;
+  --color-dark-card: #151F30;
+  --color-dark-surface: #1C293B;
+  --color-emerald-500: #10B981;
+  --color-emerald-600: #059669;
+  --color-slate-text: #F8FAFC;
+  --color-slate-muted: #94A3B8;
+  --color-dark-border: #263449;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    background-color: #0B1220;
+    color: #F8FAFC;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+    color: #F8FAFC;
+  }
+
+  input, select, textarea {
+    background-color: #1C293B !important;
+    border-color: #263449 !important;
+    color: #F8FAFC !important;
+  }
+
+  input::placeholder, textarea::placeholder {
+    color: #64748B !important;
+  }
+}
+
+.fintech-card {
+  background-color: #151F30;
+  border: 1px solid #263449;
+  border-radius: 1rem;
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.3), 0 8px 10px -6px rgba(0, 0, 0, 0.3);
+  color: #F8FAFC;
+}
+
+.fintech-card-interactive {
+  background-color: #151F30;
+  border: 1px solid #263449;
+  border-radius: 1rem;
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.3), 0 8px 10px -6px rgba(0, 0, 0, 0.3);
+  color: #F8FAFC;
+  transition: box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    transform 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.fintech-card-interactive:hover {
+  border-color: rgba(16, 185, 129, 0.5);
+  box-shadow: 0 14px 30px -4px rgba(16, 185, 129, 0.12), 0 10px 15px -3px rgba(0, 0, 0, 0.4);
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

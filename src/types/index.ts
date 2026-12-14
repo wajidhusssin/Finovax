@@ -1,0 +1,104 @@
+export type ProductCategorySlug =
+  | 'credit-cards'
+  | 'personal-loans'
+  | 'business-loans'
+  | 'mortgages'
+  | 'auto-loans'
+  | 'insurance'
+  | 'credit-building'
+  | 'banking-savings';
+
+export type PolicyPageSlug =
+  | 'privacy'
+  | 'terms'
+  | 'disclaimer'
+  | 'affiliate-disclosure'
+  | 'editorial-policy'
+  | 'financial-content-policy';
+
+export type StaticPageSlug =
+  | 'home'
+  | ProductCategorySlug
+  | 'blog'
+  | 'about'
+  | 'contact'
+  | PolicyPageSlug
+  | 'admin'
+  | 'owner';
+
+export type PageSlug = StaticPageSlug | `blog/${string}` | 'not-found';
+
+export interface CategoryFaq {
+  question: string;
+  answer: string;
+}
+
+export interface ProductCategory {
+  slug: ProductCategorySlug;
+  title: string;
+  shortTitle: string;
+  tagline: string;
+  description: string;
+  heroSummary: string;
+  educationalOverview?: string[];
+  seoTitle: string;
+  seoDescription: string;
+  comparisonCriteria: string[];
+  editorialChecklist: string[];
+  comparisonDisclosureNote: string;
+  faqs: CategoryFaq[];
+}
+
+export interface FinancialGuide {
+  id: string;
+  title: string;
+  categorySlug: ProductCategorySlug;
+  categoryLabel: string;
+  readTime: string;
+  updatedLabel: string;
+  summary: string;
+  imagePath: string;
+  imageAlt: string;
+  sections: {
+    heading: string;
+    body: string;
+  }[];
+  keyChecklist: string[];
+}
+
+export interface ArticleStructuredSection {
+  heading: string;
+  subheading?: string;
+  paragraphs: string[];
+  bullets?: string[];
+}
+
+export interface BlogArticle {
+  id: string;
+  slug: string;
+  title: string;
+  seoTitle: string;
+  seoDescription: string;
+  categorySlug: ProductCategorySlug | 'general';
+  categoryLabel: string;
+  readTime: string;
+  authorName: string;
+  authorRole: string;
+  excerpt: string;
+  imagePath?: string;
+  imageAlt?: string;
+  contentParagraphs: string[];
+  structuredSections?: ArticleStructuredSection[];
+  relatedCategorySlugs?: ProductCategorySlug[];
+  keyTakeaways: string[];
+  faqs: CategoryFaq[];
+  bodyMarkdown?: string;
+  sourceReferences?: {
+    title: string;
+    publisher: string;
+    url: string;
+    publishedAt: string;
+  }[];
+  publishedAt?: string | null;
+  updatedAt?: string;
+}

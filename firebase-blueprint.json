@@ -1,0 +1,539 @@
+{
+  "entities": {
+    "AffiliateOffer": {
+      "title": "AffiliateOffer",
+      "description": "Private owner-managed affiliate product offer record. Demo seed records and real partnerships remain gated until verified.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owner who manages this offer."
+        },
+        "providerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Financial institution or partner label."
+        },
+        "productName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "description": "Specific financial product name."
+        },
+        "categorySlug": {
+          "type": "string",
+          "enum": [
+            "credit-cards",
+            "personal-loans",
+            "business-loans",
+            "mortgages",
+            "auto-loans",
+            "insurance",
+            "credit-building",
+            "banking-savings"
+          ]
+        },
+        "affiliateUrl": {
+          "type": "string",
+          "format": "uri",
+          "minLength": 8,
+          "maxLength": 500,
+          "pattern": "^https?://.+"
+        },
+        "commissionType": {
+          "type": "string",
+          "enum": ["CPA", "CPL", "RevShare", "Flat Fee", "Sample / TBD"]
+        },
+        "commissionAmount": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "country": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "approvalStatus": {
+          "type": "string",
+          "enum": ["Approved", "Pending", "In Review", "Rejected", "Sample"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Active", "Inactive"]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "isDemoSeed": {
+          "type": "boolean"
+        },
+        "publishToPublicSite": {
+          "type": "boolean",
+          "description": "Must remain false for demo/sample records; prevents accidental publishing of placeholder offers."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "providerName",
+        "productName",
+        "categorySlug",
+        "affiliateUrl",
+        "commissionType",
+        "commissionAmount",
+        "country",
+        "approvalStatus",
+        "status",
+        "notes",
+        "isDemoSeed",
+        "publishToPublicSite",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AffiliateNetwork": {
+      "title": "AffiliateNetwork",
+      "description": "Affiliate network integration configuration slot owned by the site administrator.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "verticals": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "trackingProtocol": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Demo Placeholder", "Configured", "Paused"]
+        },
+        "isDemoSeed": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "verticals",
+        "trackingProtocol",
+        "status",
+        "isDemoSeed",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Article": {
+      "title": "Article",
+      "description": "Editorial article draft or content record managed inside the Blog Manager.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "slug": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "^[a-z0-9\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "categoryLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Draft", "Published"]
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 1200
+        },
+        "bodyMarkdown": {
+          "type": "string",
+          "maxLength": 25000
+        },
+        "isDemoSeed": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "slug",
+        "title",
+        "categoryLabel",
+        "status",
+        "summary",
+        "bodyMarkdown",
+        "isDemoSeed",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Campaign": {
+      "title": "Campaign",
+      "description": "Marketing or social promotion campaign entry created by the owner.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["LinkedIn", "X / Twitter", "YouTube Shorts", "Facebook", "Newsletter"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "targetCategory": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Draft", "Queued", "Paused", "Completed"]
+        },
+        "scheduledDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 32
+        },
+        "isDemoSeed": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "platform",
+        "title",
+        "targetCategory",
+        "status",
+        "scheduledDate",
+        "isDemoSeed",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AffiliateClick": {
+      "title": "AffiliateClick",
+      "description": "Outbound click tracking record linked to an affiliateOffer document.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "offerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "categorySlug": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "sourcePath": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "isDemoSeed": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "offerId",
+        "categorySlug",
+        "sourcePath",
+        "isDemoSeed",
+        "createdAt"
+      ]
+    },
+    "Conversion": {
+      "title": "Conversion",
+      "description": "Conversion tracking event linked to an offer and click reference.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "offerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "offerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Approved", "Pending", "Declined"]
+        },
+        "eventDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 32
+        },
+        "isDemoSeed": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "offerId",
+        "offerName",
+        "category",
+        "status",
+        "eventDate",
+        "isDemoSeed",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Commission": {
+      "title": "Commission",
+      "description": "Commission ledger summary record linked to conversion events.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "conversionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "amountCents": {
+          "type": "integer"
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["USD"]
+        },
+        "payoutStatus": {
+          "type": "string",
+          "enum": ["Pending", "Paid", "Reversed", "Demo"]
+        },
+        "periodLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "isDemoSeed": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "conversionId",
+        "amountCents",
+        "currency",
+        "payoutStatus",
+        "periodLabel",
+        "isDemoSeed",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WorkspaceSetting": {
+      "title": "WorkspaceSetting",
+      "description": "Owner workspace configuration, compliance flags, and automation preferences.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "publicDemoNoticeEnabled": {
+          "type": "boolean"
+        },
+        "autoPublishOffersEnabled": {
+          "type": "boolean"
+        },
+        "defaultCountry": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "publicDemoNoticeEnabled",
+        "autoPublishOffersEnabled",
+        "defaultCountry",
+        "updatedAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Trusted owner/admin registry keyed by Firebase Auth UID for zero-trust RBAC.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "role", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/affiliateOffers/{offerId}": {
+      "schema": { "$ref": "#/entities/AffiliateOffer" },
+      "description": "Owner-managed affiliate product offer catalog."
+    },
+    "/affiliateNetworks/{networkId}": {
+      "schema": { "$ref": "#/entities/AffiliateNetwork" },
+      "description": "Owner-managed affiliate network slot directory."
+    },
+    "/articles/{articleId}": {
+      "schema": { "$ref": "#/entities/Article" },
+      "description": "Editorial drafts and content records managed in Blog Manager."
+    },
+    "/campaigns/{campaignId}": {
+      "schema": { "$ref": "#/entities/Campaign" },
+      "description": "Marketing and social campaign plans."
+    },
+    "/affiliateClicks/{clickId}": {
+      "schema": { "$ref": "#/entities/AffiliateClick" },
+      "description": "Click tracking logs scoped to the owner."
+    },
+    "/conversions/{conversionId}": {
+      "schema": { "$ref": "#/entities/Conversion" },
+      "description": "Conversion events scoped to the owner."
+    },
+    "/commissions/{commissionId}": {
+      "schema": { "$ref": "#/entities/Commission" },
+      "description": "Commission payout ledger records scoped to the owner."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/WorkspaceSetting" },
+      "description": "Owner workspace configuration settings."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Owner RBAC allowlist documents keyed by Firebase Auth UID."
+    }
+  }
+}

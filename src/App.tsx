@@ -1,0 +1,344 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import { useCallback, useEffect, useState } from 'react';
+import { Footer } from './components/Footer';
+import { GuideModal } from './components/GuideModal';
+import { Header } from './components/Header';
+import { OfferInspectMode } from './components/VerifiedOfferCard';
+import { VerifiedOfferModal } from './components/VerifiedOfferModal';
+import {
+  AFFILIATE_DISCLOSURE_SECTIONS,
+  DISCLAIMER_SECTIONS,
+  EDITORIAL_POLICY_SECTIONS,
+  FINANCIAL_CONTENT_POLICY_SECTIONS,
+  PRIVACY_POLICY_SECTIONS,
+  TERMS_CONDITIONS_SECTIONS,
+} from './data/legal';
+import { AboutPage } from './pages/AboutPage';
+import { ArticleDetailPage } from './pages/ArticleDetailPage';
+import { BlogPage } from './pages/BlogPage';
+import { CategoryPage } from './pages/CategoryPage';
+import { ContactPage } from './pages/ContactPage';
+import { HomePage } from './pages/HomePage';
+import { LegalPage } from './pages/LegalPage';
+import { NotFoundPage } from './pages/NotFoundPage';
+import { OwnerDashboardPage } from './pages/OwnerDashboardPage';
+import { OwnerLoginPage } from './pages/OwnerLoginPage';
+import {
+  EmailVerificationPendingState,
+  signOutOwnerSession,
+  subscribeToOwnerAuth,
+} from './services/authService';
+import {
+  PublicPublishedAutopilotArticle,
+  fetchPublicPublishedAutopilotArticles,
+} from './services/autopilotService';
+import { listVerifiedPublicOffers } from './services/database/offerRepository';
+import { getFirebaseConfigStatus } from './services/firebase/firebaseConfig';
+import { FinancialGuide, PageSlug, ProductCategorySlug } from './types';
+import { DemoOwnerSession, ManagedOffer } from './types/dashboard';
+import {
+  getArticleSlugFromPage,
+  getPathForPage,
+  isAdminPage,
+  parseLocationToPage,
+  PRODUCT_SLUGS,
+} from './utils/router';
+import { applySeoTags } from './utils/seo';
+
+export default function App() {
+  const [currentPage, setCurrentPage] = useState<PageSlug>(() =>
+    parseLocationToPage(window.location.pathname, window.location.hash)
+  );
+  const [ownerSession, setOwnerSession] = useState<DemoOwnerSession | null>(null);
+  const [authRejectionError, setAuthRejectionError] = useState<string | null>(null);
+  const [verificationPending, setVerificationPending] =
+    useState<EmailVerificationPendingState | null>(null);
+  const [activeGuide, setActiveGuide] = useState<FinancialGuide | null>(null);
+  const [verifiedOffers, setVerifiedOffers] = useState<ManagedOffer[]>([]);
+  const [isLoadingOffers, setIsLoadingOffers] = useState(false);
+  const [activeOfferState, setActiveOfferState] = useState<{
+    offer: ManagedOffer;
+    mode: OfferInspectMode;
+  } | null>(null);
+  const [publishedAutopilotArticles, setPublishedAutopilotArticles] = useState<
+    PublicPublishedAutopilotArticle[]
+  >([]);
+  const [isLoadingAutopilotArticles, setIsLoadingAutopilotArticles] = useState(true);
+
+  // Normalize legacy #/... URLs to clean pathname URLs for SEO/canonical consistency
+  useEffect(() => {
+    if (window.location.hash.startsWith('#/')) {
+      const parsed = parseLocationToPage(window.location.pathname, window.location.hash);
+      if (parsed !== 'not-found') {
+        window.history.replaceState({}, '', getPathForPage(parsed));
+        setCurrentPage(parsed);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchPublicPublishedAutopilotArticles().then((items) => {
+      if (cancelled) return;
+      setPublishedAutopilotArticles(items);
+      setIsLoadingAutopilotArticles(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentPage]);
+
+  useEffect(() => {
+    applySeoTags(currentPage, publishedAutopilotArticles);
+  }, [currentPage, publishedAutopilotArticles]);
+
+  useEffect(() => {
+    const handleLocationChange = () => {
+      setCurrentPage(parseLocationToPage(window.location.pathname, window.location.hash));
+    };
+    window.addEventListener('hashchange', handleLocationChange);
+    window.addEventListener('popstate', handleLocationChange);
+    return () => {
+      window.removeEventListener('hashchange', handleLocationChange);
+      window.removeEventListener('popstate', handleLocationChange);
+    };
+  }, []);
+
+  useEffect(() => {
+    const firebaseConfigured = getFirebaseConfigStatus().configured;
+    const unsubscribe = subscribeToOwnerAuth(
+      (firebaseSession) => {
+        if (firebaseSession) {
+          setAuthRejectionError(null);
+          setVerificationPending(null);
+          setOwnerSession(firebaseSession);
+        } else if (firebaseConfigured) {
+          setOwnerSession(null);
+        }
+      },
+      (rejectionReason) => {
+        setOwnerSession(null);
+        setAuthRejectionError(rejectionReason);
+      },
+      (pendingState) => {
+        setVerificationPending(pendingState);
+      }
+    );
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
+    if (isAdminPage(currentPage) || currentPage === 'not-found') return;
+    let cancelled = false;
+    setIsLoadingOffers(true);
+    void listVerifiedPublicOffers().then((result) => {
+      if (cancelled) return;
+      setVerifiedOffers(result.offers);
+      setIsLoadingOffers(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentPage, ownerSession]);
+
+  const navigate = useCallback((page: PageSlug) => {
+    const nextPath = getPathForPage(page);
+    if (window.location.pathname !== nextPath || window.location.hash) {
+      window.history.pushState({}, '', nextPath);
+    }
+    setCurrentPage(page);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const handleHeaderCompareClick = useCallback(() => {
+    if (currentPage === 'home') {
+      const el = document.getElementById('comparison-explorer');
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth' });
+        return;
+      }
+    }
+    navigate('credit-cards');
+  }, [currentPage, navigate]);
+
+  const handleInspectOffer = useCallback((offer: ManagedOffer, mode: OfferInspectMode) => {
+    setActiveOfferState({ offer, mode });
+  }, []);
+
+  if (isAdminPage(currentPage)) {
+    if (!ownerSession) {
+      return (
+        <OwnerLoginPage
+          externalError={authRejectionError}
+          externalVerificationPending={verificationPending}
+          onClearExternalState={() => {
+            setAuthRejectionError(null);
+            setVerificationPending(null);
+          }}
+          onAuthenticated={(session) => {
+            setAuthRejectionError(null);
+            setVerificationPending(null);
+            setOwnerSession(session);
+          }}
+          onBackToSite={() => navigate('home')}
+        />
+      );
+    }
+
+    return (
+      <OwnerDashboardPage
+        session={ownerSession}
+        onSignOut={() => {
+          void signOutOwnerSession();
+          setOwnerSession(null);
+        }}
+        onNavigatePublic={(page) => navigate(page)}
+      />
+    );
+  }
+
+  const isCategorySlug = (slug: PageSlug): slug is ProductCategorySlug =>
+    PRODUCT_SLUGS.includes(slug as ProductCategorySlug);
+
+  const articleSlug = getArticleSlugFromPage(currentPage);
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#0B1220] text-[#F8FAFC]">
+      <Header
+        currentPage={currentPage}
+        onNavigate={navigate}
+        onCompareClick={handleHeaderCompareClick}
+      />
+
+      <main className="flex-1">
+        {currentPage === 'home' && (
+          <HomePage
+            verifiedOffers={verifiedOffers}
+            isLoadingOffers={isLoadingOffers}
+            onNavigate={navigate}
+            onSelectGuide={setActiveGuide}
+            onInspectOffer={handleInspectOffer}
+          />
+        )}
+
+        {isCategorySlug(currentPage) && (
+          <CategoryPage
+            slug={currentPage}
+            verifiedOffers={verifiedOffers}
+            isLoadingOffers={isLoadingOffers}
+            onNavigate={navigate}
+            onInspectOffer={handleInspectOffer}
+            onSelectGuide={setActiveGuide}
+          />
+        )}
+
+        {currentPage === 'blog' && (
+          <BlogPage
+            extraArticles={publishedAutopilotArticles}
+            onNavigate={navigate}
+            onSelectGuide={setActiveGuide}
+          />
+        )}
+
+        {articleSlug && (
+          <ArticleDetailPage
+            slug={articleSlug}
+            extraArticles={publishedAutopilotArticles}
+            isLoadingExtra={isLoadingAutopilotArticles}
+            onNavigate={navigate}
+          />
+        )}
+
+        {currentPage === 'about' && <AboutPage onNavigate={navigate} />}
+
+        {currentPage === 'contact' && <ContactPage onNavigate={navigate} />}
+
+        {currentPage === 'privacy' && (
+          <LegalPage
+            title="Privacy Policy"
+            subtitle="Educational privacy practices, inquiry data handling, cookie disclosures, and data protection standards for FinovaX."
+            updatedLabel="FinovaX Policy · Developed by Wajid Hussain"
+            sections={PRIVACY_POLICY_SECTIONS}
+            currentSlug="privacy"
+            onNavigate={navigate}
+          />
+        )}
+
+        {currentPage === 'terms' && (
+          <LegalPage
+            title="Terms and Conditions"
+            subtitle="Educational terms governing the use of FinovaX and mandatory provider term verification."
+            updatedLabel="FinovaX Terms · U.S. Educational Resource"
+            sections={TERMS_CONDITIONS_SECTIONS}
+            currentSlug="terms"
+            onNavigate={navigate}
+          />
+        )}
+
+        {currentPage === 'disclaimer' && (
+          <LegalPage
+            title="Financial Disclaimer"
+            subtitle="Important clarification distinguishing general consumer financial education from personalized financial, legal, or tax advice."
+            updatedLabel="FinovaX Legal Notice · Educational Use Only"
+            sections={DISCLAIMER_SECTIONS}
+            currentSlug="disclaimer"
+            onNavigate={navigate}
+          />
+        )}
+
+        {currentPage === 'affiliate-disclosure' && (
+          <LegalPage
+            title="Affiliate Disclosure"
+            subtitle="Clear explanation of our editorial independence and FTC-aligned disclosure standards."
+            updatedLabel="FTC Transparency Notice · FinovaX"
+            sections={AFFILIATE_DISCLOSURE_SECTIONS}
+            currentSlug="affiliate-disclosure"
+            onNavigate={navigate}
+          />
+        )}
+
+        {currentPage === 'editorial-policy' && (
+          <LegalPage
+            title="Editorial Policy"
+            subtitle="How FinovaX researches, fact-checks, and maintains independent U.S. personal finance education."
+            updatedLabel="Editorial Standards · FinovaX Research Desk"
+            sections={EDITORIAL_POLICY_SECTIONS}
+            currentSlug="editorial-policy"
+            onNavigate={navigate}
+          />
+        )}
+
+        {currentPage === 'financial-content-policy' && (
+          <LegalPage
+            title="Financial Content Policy"
+            subtitle="Consumer-protection rules governing YMYL accuracy, fee transparency, and advertising separation across FinovaX."
+            updatedLabel="Content Integrity Standards · FinovaX"
+            sections={FINANCIAL_CONTENT_POLICY_SECTIONS}
+            currentSlug="financial-content-policy"
+            onNavigate={navigate}
+          />
+        )}
+
+        {currentPage === 'not-found' && <NotFoundPage onNavigate={navigate} />}
+      </main>
+
+      <Footer onNavigate={navigate} />
+
+      <GuideModal
+        guide={activeGuide}
+        onClose={() => setActiveGuide(null)}
+        onNavigateCategory={(slug) => navigate(slug)}
+      />
+
+      <VerifiedOfferModal
+        offer={activeOfferState?.offer ?? null}
+        onClose={() => setActiveOfferState(null)}
+        onNavigate={navigate}
+      />
+    </div>
+  );
+}

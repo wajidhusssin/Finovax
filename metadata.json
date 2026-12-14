@@ -1,0 +1,6 @@
+{
+  "name": "Affiliate Income Autopilot",
+  "description": "Independent U.S. financial product comparison hub for credit cards, personal and business loans, mortgages, auto financing, insurance, credit building, and banking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

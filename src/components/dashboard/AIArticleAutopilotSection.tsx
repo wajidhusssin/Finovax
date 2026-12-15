@@ -25,7 +25,6 @@ import {
   UploadCloud,
   X,
 } from 'lucide-react';
-import { BLOG_ARTICLES } from '../../data/blog';
 import {
   AutopilotArticleDraft,
   AutopilotOverviewResponse,
@@ -34,10 +33,12 @@ import {
   PublishingMode,
   SourceFeedType,
   createAutopilotSource,
+  createManualArticleRequest,
   deleteAutopilotDraftRequest,
   deleteAutopilotSource,
   fetchAutopilotOverview,
   generateDraftForResearchItem,
+  generateOfferArticleRequest,
   publishAutopilotDraftRequest,
   runAutopilotCycleRequest,
   syncKnownArticlesWithAutopilot,
@@ -48,11 +49,17 @@ import {
 } from '../../services/autopilotService';
 import { DatabaseOperationResult } from '../../services/database/collections';
 import { DatabaseRuntimeStatus } from '../../services/database/databaseService';
-import { PageSlug } from '../../types';
-import { ManagedArticleItem } from '../../types/dashboard';
+import { PageSlug, ProductCategorySlug } from '../../types';
+import { ManagedArticleItem, ManagedOffer } from '../../types/dashboard';
+import {
+  getRemainingPublicDays,
+  isArticleFreshForPublicDisplay,
+} from '../../utils/articleFreshness';
 
 type AutopilotTab =
   | 'overview'
+  | 'offer-builder'
+  | 'manual-publisher'
   | 'sources'
   | 'research'
   | 'drafts'
@@ -70,8 +77,22 @@ const FINANCIAL_CATEGORIES: FinancialCategoryLabel[] = [
   'Banking and Savings',
 ];
 
+const SLUG_TO_CATEGORY_LABEL: Record<ProductCategorySlug, FinancialCategoryLabel> = {
+  'personal-loans': 'Personal Loans',
+  'credit-cards': 'Credit Cards',
+  'business-loans': 'Business Loans',
+  mortgages: 'Mortgages',
+  'auto-loans': 'Auto Loans',
+  insurance: 'Insurance',
+  'credit-building': 'Credit Building',
+  'banking-savings': 'Banking and Savings',
+};
+
 interface AIArticleAutopilotSectionProps {
   existingWorkspaceDrafts: ManagedArticleItem[];
+  offers?: ManagedOffer[];
+  preselectedOfferForBuilder?: ManagedOffer | null;
+  onClearPreselectedOffer?: () => void;
   dbStatus: DatabaseRuntimeStatus;
   onSyncDraftToBlogManager: (
     draft: AutopilotArticleDraft,
@@ -95,6 +116,9 @@ function formatDateTimeShort(iso: string | null): string {
 
 export function AIArticleAutopilotSection({
   existingWorkspaceDrafts,
+  offers = [],
+  preselectedOfferForBuilder = null,
+  onClearPreselectedOffer,
   dbStatus,
   onSyncDraftToBlogManager,
   onNavigatePublic,
@@ -118,6 +142,34 @@ export function AIArticleAutopilotSection({
     useState<FinancialCategoryLabel>('Personal Loans');
   const [isSavingSource, setIsSavingSource] = useState(false);
 
+  // Affiliate Offer Article Builder State
+  const [offerLinkedId, setOfferLinkedId] = useState<string>('');
+  const [offerProviderName, setOfferProviderName] = useState('');
+  const [offerProductName, setOfferProductName] = useState('');
+  const [offerCategory, setOfferCategory] = useState<FinancialCategoryLabel>('Personal Loans');
+  const [offerCompanyUrl, setOfferCompanyUrl] = useState('');
+  const [offerLandingUrl, setOfferLandingUrl] = useState('');
+  const [offerTrackingUrl, setOfferTrackingUrl] = useState('');
+  const [offerExpiresAt, setOfferExpiresAt] = useState('');
+  const [offerAudienceHint, setOfferAudienceHint] = useState('');
+  const [offerNotes, setOfferNotes] = useState('');
+  const [isBuildingOfferArticle, setIsBuildingOfferArticle] = useState(false);
+
+  // Manual Article Publisher State
+  const [manualTitle, setManualTitle] = useState('');
+  const [manualSlug, setManualSlug] = useState('');
+  const [manualCategory, setManualCategory] = useState<FinancialCategoryLabel>('Personal Loans');
+  const [manualExcerpt, setManualExcerpt] = useState('');
+  const [manualBody, setManualBody] = useState('');
+  const [manualRefUrl, setManualRefUrl] = useState('');
+  const [manualRefPublisher, setManualRefPublisher] = useState('');
+  const [isSavingManualArticle, setIsSavingManualArticle] = useState(false);
+
+  // Private Archived Preview Modal (for >10-day expired articles)
+  const [previewExpiredArticle, setPreviewExpiredArticle] = useState<AutopilotArticleDraft | null>(
+    null
+  );
+
   // Edit Draft Modal State
   const [editingDraft, setEditingDraft] = useState<AutopilotArticleDraft | null>(null);
   const [editTitle, setEditTitle] = useState('');
@@ -127,6 +179,8 @@ export function AIArticleAutopilotSection({
   const [editExcerpt, setEditExcerpt] = useState('');
   const [editBody, setEditBody] = useState('');
   const [editScheduledFor, setEditScheduledFor] = useState('');
+  const [editOfferExpiresAt, setEditOfferExpiresAt] = useState('');
+  const [editOfferCtaLabel, setEditOfferCtaLabel] = useState('');
   const [isSavingDraft, setIsSavingDraft] = useState(false);
 
   // Inspect Quality Gate Modal
@@ -151,18 +205,30 @@ export function AIArticleAutopilotSection({
     void loadData();
   }, [loadData]);
 
+  // Pre-fill Affiliate Offer Article Builder when launched from Manage Offers
+  useEffect(() => {
+    if (!preselectedOfferForBuilder) return;
+    setOfferLinkedId(preselectedOfferForBuilder.id);
+    setOfferProviderName(preselectedOfferForBuilder.providerName);
+    setOfferProductName(preselectedOfferForBuilder.productName);
+    setOfferCategory(
+      SLUG_TO_CATEGORY_LABEL[preselectedOfferForBuilder.categorySlug] || 'Personal Loans'
+    );
+    setOfferTrackingUrl(preselectedOfferForBuilder.affiliateUrl || '');
+    setOfferNotes(preselectedOfferForBuilder.notes || '');
+    setActiveTab('offer-builder');
+    onClearPreselectedOffer?.();
+  }, [preselectedOfferForBuilder, onClearPreselectedOffer]);
+
   // Keep backend duplicate detector synced with all Blog Manager + Firestore titles
   useEffect(() => {
-    const known = [
-      ...BLOG_ARTICLES.map((a) => ({ title: a.title, slug: a.slug })),
-      ...existingWorkspaceDrafts.map((d) => ({
-        title: d.title,
-        slug: d.title
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, '-')
-          .replace(/^-|-$/g, ''),
-      })),
-    ];
+    const known = existingWorkspaceDrafts.map((d) => ({
+      title: d.title,
+      slug: d.title
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, ''),
+    }));
     if (known.length > 0) {
       void syncKnownArticlesWithAutopilot(known).catch(() => {});
     }
@@ -309,6 +375,113 @@ export function AIArticleAutopilotSection({
     }
   };
 
+  const applyCatalogOfferSelection = (offerId: string) => {
+    setOfferLinkedId(offerId);
+    const chosen = offers.find((o) => o.id === offerId);
+    if (!chosen) return;
+    setOfferProviderName(chosen.providerName);
+    setOfferProductName(chosen.productName);
+    setOfferCategory(SLUG_TO_CATEGORY_LABEL[chosen.categorySlug] || 'Personal Loans');
+    setOfferTrackingUrl(chosen.affiliateUrl || '');
+    setOfferNotes(chosen.notes || '');
+  };
+
+  const handleBuildOfferArticle = async (e: FormEvent) => {
+    e.preventDefault();
+    setIsBuildingOfferArticle(true);
+    setErrorMsg(null);
+    setStatusNotice(null);
+    try {
+      const res = await generateOfferArticleRequest({
+        linkedOfferId: offerLinkedId || null,
+        providerName: offerProviderName,
+        productName: offerProductName,
+        categoryLabel: offerCategory,
+        companyUrl: offerCompanyUrl,
+        offerLandingUrl: offerLandingUrl,
+        affiliateTrackingUrl: offerTrackingUrl,
+        offerExpiresAt: offerExpiresAt || null,
+        targetAudienceHint: offerAudienceHint,
+        notes: offerNotes,
+      });
+
+      const syncRes = await onSyncDraftToBlogManager(res.draft, false);
+      if (syncRes.ok && syncRes.data) {
+        await updateAutopilotDraft(res.draft.id, {
+          firestoreArticleId: syncRes.data.id,
+          firestoreSyncedAt: new Date().toISOString(),
+        });
+      }
+
+      await loadData();
+      setActiveTab('drafts');
+      setStatusNotice(
+        `Affiliate Offer Guide "${res.draft.title}" generated (${res.draft.qualityCheck.overallScore}/100) and held in Awaiting Approval for your review.`
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Unable to generate Affiliate Offer SEO article.'
+      );
+    } finally {
+      setIsBuildingOfferArticle(false);
+    }
+  };
+
+  const handleSubmitManualArticle = async (publishNow: boolean) => {
+    setIsSavingManualArticle(true);
+    setErrorMsg(null);
+    setStatusNotice(null);
+    try {
+      const sourceReferences =
+        manualRefUrl.trim().startsWith('https://')
+          ? [
+              {
+                title: `${manualRefPublisher.trim() || 'Official Source Reference'}`,
+                publisher: manualRefPublisher.trim() || 'Official Source',
+                url: manualRefUrl.trim(),
+                publishedAt: new Date().toISOString().slice(0, 10),
+              },
+            ]
+          : [];
+
+      const res = await createManualArticleRequest({
+        title: manualTitle,
+        slug: manualSlug.trim() || undefined,
+        categoryLabel: manualCategory,
+        excerpt: manualExcerpt,
+        bodyMarkdown: manualBody,
+        sourceReferences,
+        publishNow,
+      });
+
+      const syncRes = await onSyncDraftToBlogManager(res.draft, publishNow);
+      if (syncRes.ok && syncRes.data) {
+        await updateAutopilotDraft(res.draft.id, {
+          firestoreArticleId: syncRes.data.id,
+          firestoreSyncedAt: new Date().toISOString(),
+        });
+      }
+
+      setManualTitle('');
+      setManualSlug('');
+      setManualExcerpt('');
+      setManualBody('');
+      setManualRefUrl('');
+      setManualRefPublisher('');
+      await loadData();
+      setActiveTab(publishNow ? 'calendar' : 'drafts');
+      setStatusNotice(
+        publishNow
+          ? `Published manual article "${res.draft.title}" live for 10 days (exempt from AI weekly quota).`
+          : `Saved manual article draft "${res.draft.title}" for editing or later publishing.`
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to save manual article.');
+    } finally {
+      setIsSavingManualArticle(false);
+    }
+  };
+
   const openEditModal = (draft: AutopilotArticleDraft) => {
     setEditingDraft(draft);
     setEditTitle(draft.title);
@@ -318,6 +491,8 @@ export function AIArticleAutopilotSection({
     setEditExcerpt(draft.excerpt);
     setEditBody(draft.bodyMarkdown);
     setEditScheduledFor(draft.scheduledFor ? draft.scheduledFor.slice(0, 10) : '');
+    setEditOfferExpiresAt(draft.offerMeta?.offerExpiresAt ? draft.offerMeta.offerExpiresAt.slice(0, 10) : '');
+    setEditOfferCtaLabel(draft.offerMeta?.ctaLabel || '');
   };
 
   const handleSaveDraftEdit = async (e: FormEvent) => {
@@ -326,6 +501,16 @@ export function AIArticleAutopilotSection({
     setIsSavingDraft(true);
     setErrorMsg(null);
     try {
+      const nextOfferMeta = editingDraft.offerMeta
+        ? {
+            ...editingDraft.offerMeta,
+            ctaLabel: editOfferCtaLabel.trim() || editingDraft.offerMeta.ctaLabel,
+            offerExpiresAt: editOfferExpiresAt
+              ? new Date(`${editOfferExpiresAt}T23:59:59.000Z`).toISOString()
+              : null,
+          }
+        : undefined;
+
       const res = await updateAutopilotDraft(editingDraft.id, {
         title: editTitle,
         seoTitle: editSeoTitle,
@@ -334,6 +519,7 @@ export function AIArticleAutopilotSection({
         excerpt: editExcerpt,
         bodyMarkdown: editBody,
         scheduledFor: editScheduledFor || null,
+        ...(nextOfferMeta ? { offerMeta: nextOfferMeta } : {}),
       });
       await onSyncDraftToBlogManager(res.draft, res.draft.status === 'Published');
       setEditingDraft(null);
@@ -572,6 +758,16 @@ export function AIArticleAutopilotSection({
           [
             { id: 'overview', label: 'Automation Dashboard', icon: Activity },
             {
+              id: 'offer-builder',
+              label: 'Affiliate Offer Builder',
+              icon: Sparkles,
+            },
+            {
+              id: 'manual-publisher',
+              label: 'Manual Publisher',
+              icon: Edit3,
+            },
+            {
               id: 'sources',
               label: `Sources (${overview?.metrics.sourcesMonitored ?? 0}/${overview?.metrics.totalSources ?? 0})`,
               icon: Globe,
@@ -626,52 +822,32 @@ export function AIArticleAutopilotSection({
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
             {[
               {
-                label: 'Sources Monitored',
-                value: `${overview.metrics.sourcesMonitored} / ${overview.metrics.totalSources}`,
-                sub: 'Enabled official US feeds & APIs',
-                icon: Globe,
-              },
-              {
-                label: 'New Topics Discovered',
-                value: String(overview.metrics.newTopicsDiscovered),
-                sub: 'Ready in research queue',
-                icon: Rss,
-              },
-              {
-                label: 'Articles Researched',
-                value: String(overview.metrics.articlesResearched),
-                sub: 'Synthesized with source checks',
-                icon: BookOpen,
-              },
-              {
-                label: 'Drafts Generated',
-                value: String(overview.metrics.draftsGenerated),
-                sub: `${overview.metrics.awaitingApproval} awaiting owner approval`,
-                icon: FileText,
-              },
-              {
-                label: 'Articles Awaiting Approval',
-                value: String(overview.metrics.awaitingApproval),
-                sub: `Publishing mode: ${overview.settings.mode}`,
+                label: 'Weekly AI Quota',
+                value: `${overview.weeklyAiQuota?.aiPublishedCount ?? overview.metrics.publishedThisWeek} / ${overview.weeklyAiQuota?.limit ?? 3}`,
+                sub: `${overview.weeklyAiQuota?.isoWeekKey || 'Current week'} · Mon/Wed/Fri 9 AM ET`,
                 icon: ShieldCheck,
               },
               {
-                label: 'Articles Published',
-                value: String(overview.metrics.articlesPublished),
-                sub: `${overview.metrics.publishedToday} today · ${overview.metrics.publishedThisWeek} this week`,
-                icon: CheckCircle2,
-              },
-              {
-                label: 'Failed Jobs / Feed Errors',
-                value: String(overview.metrics.failedJobs),
-                sub: overview.metrics.failedJobs === 0 ? 'All monitored jobs healthy' : 'Check Logs or Sources tab',
-                icon: AlertTriangle,
-              },
-              {
-                label: 'Schedule Window',
-                value: overview.settings.automationEnabled ? 'Active' : 'Paused',
-                sub: `Last: ${formatDateTimeShort(overview.metrics.lastAutomationRun)} · Next: ${formatDateTimeShort(overview.metrics.nextScheduledRun)}`,
+                label: '10-Day Public Window',
+                value: `${overview.metrics.freshPublicCount ?? publishedDrafts.length} Live`,
+                sub: `${overview.metrics.expiredHiddenCount ?? 0} expired article(s) preserved privately`,
                 icon: Clock,
+              },
+              {
+                label: 'Drafts & Approval Queue',
+                value: `${overview.metrics.draftsGenerated}`,
+                sub: `${overview.metrics.awaitingApproval} awaiting owner approval (Min 85/100)`,
+                icon: FileText,
+              },
+              {
+                label: 'Next M/W/F 9 AM ET Slot',
+                value: overview.settings.automationEnabled
+                  ? formatDateTimeShort(
+                      overview.nextScheduledSlot?.scheduledAtIso || overview.metrics.nextScheduledRun
+                    )
+                  : 'Paused',
+                sub: `${overview.metrics.sourcesMonitored}/${overview.metrics.totalSources} official sources active`,
+                icon: Calendar,
               },
             ].map((card) => {
               const Icon = card.icon;
@@ -689,6 +865,51 @@ export function AIArticleAutopilotSection({
               );
             })}
           </div>
+
+          {overview.categoryCoverage && overview.categoryCoverage.length > 0 && (
+            <div className="fintech-card p-6 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-display text-base font-bold text-white">
+                    8-Category Rotation Coverage (Latest 10 Days)
+                  </h2>
+                  <p className="text-xs text-[#94A3B8]">
+                    Scheduled runs prioritize categories with zero fresh public articles so all 8 financial categories receive balanced coverage.
+                  </p>
+                </div>
+                <span className="text-xs font-semibold text-[#10B981]">
+                  Text-Only Editorial Pipeline
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {overview.categoryCoverage.map((cat) => (
+                  <div
+                    key={cat.categorySlug}
+                    className="rounded-xl border border-[#263449] bg-[#1C293B] p-3.5 space-y-1"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-white truncate">
+                        {cat.categoryLabel}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
+                          cat.freshPublicCount > 0
+                            ? 'bg-[#10B981]/20 text-[#10B981]'
+                            : 'bg-[#151F30] text-[#94A3B8]'
+                        }`}
+                      >
+                        {cat.freshPublicCount} Fresh
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#94A3B8]">
+                      Total stored: {cat.totalArticles ?? cat.publishedCount ?? 0} · Last:{' '}
+                      {cat.lastPublishedAt ? cat.lastPublishedAt.slice(0, 10) : 'None yet'}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <div className="fintech-card p-6 space-y-4">
@@ -773,6 +994,330 @@ export function AIArticleAutopilotSection({
                   ))}
                 </div>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB: AFFILIATE OFFER ARTICLE BUILDER */}
+      {activeTab === 'offer-builder' && (
+        <div className="space-y-6">
+          <div className="fintech-card p-6 space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#263449] pb-4">
+              <div>
+                <h2 className="font-display text-lg font-bold text-white">
+                  Affiliate Offer Article Builder
+                </h2>
+                <p className="text-xs text-[#94A3B8] mt-1">
+                  Enter a partner company URL, offer landing page, and affiliate tracking link. AI researches the product safely, builds an original U.S. educational SEO guide (85+ quality score), attaches an FTC Affiliate Disclosure &amp; honest CTA, and holds it in Awaiting Approval for your review.
+                </p>
+              </div>
+              <span className="text-xs font-semibold px-3 py-1 rounded-lg bg-[#10B981]/15 text-[#10B981] shrink-0">
+                Mandatory Owner Review Before Publish
+              </span>
+            </div>
+
+            {offers.length > 0 && (
+              <div className="rounded-xl border border-[#263449] bg-[#1C293B] p-4 space-y-2">
+                <label className="block text-xs font-semibold text-slate-200">
+                  Quick-Fill from Existing Affiliate Offer Catalog (Optional)
+                </label>
+                <select
+                  value={offerLinkedId}
+                  onChange={(e) => applyCatalogOfferSelection(e.target.value)}
+                  className="w-full sm:max-w-md px-3 py-2 rounded-lg text-sm"
+                >
+                  <option value="">-- Enter Offer Details Manually --</option>
+                  {offers.map((offer) => (
+                    <option key={offer.id} value={offer.id}>
+                      {offer.providerName} — {offer.productName} ({offer.status})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <form onSubmit={handleBuildOfferArticle} className="space-y-4 text-xs sm:text-sm">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-200 mb-1">
+                    Company / Lender Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={offerProviderName}
+                    onChange={(e) => setOfferProviderName(e.target.value)}
+                    placeholder="e.g., SoFi or Marcus by Goldman Sachs"
+                    className="w-full px-3 py-2 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-200 mb-1">
+                    Offer / Loan Product Name *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={offerProductName}
+                    onChange={(e) => setOfferProductName(e.target.value)}
+                    placeholder="e.g., Fixed-Rate Personal Consolidation Loan"
+                    className="w-full px-3 py-2 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-200 mb-1">
+                    FinovaX Category *
+                  </label>
+                  <select
+                    value={offerCategory}
+                    onChange={(e) => setOfferCategory(e.target.value as FinancialCategoryLabel)}
+                    className="w-full px-3 py-2 rounded-lg"
+                  >
+                    {FINANCIAL_CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-200 mb-1">
+                    Official Company Website URL (HTTPS) *
+                  </label>
+                  <input
+                    type="url"
+                    required
+                    value={offerCompanyUrl}
+                    onChange={(e) => setOfferCompanyUrl(e.target.value)}
+                    placeholder="https://www.examplelender.com"
+                    className="w-full px-3 py-2 rounded-lg"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-200 mb-1">
+                    Offer Landing Page URL (HTTPS) *
+                  </label>
+                  <input
+                    type="url"
+                    required
+                    value={offerLandingUrl}
+                    onChange={(e) => setOfferLandingUrl(e.target.value)}
+                    placeholder="https://www.examplelender.com/personal-loans"
+                    className="w-full px-3 py-2 rounded-lg"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-200 mb-1">
+                    Your Affiliate Tracking Link (HTTPS) *
+                  </label>
+                  <input
+                    type="url"
+                    required
+                    value={offerTrackingUrl}
+                    onChange={(e) => setOfferTrackingUrl(e.target.value)}
+                    placeholder="https://partner.example.com/track?id=..."
+                    className="w-full px-3 py-2 rounded-lg"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-200 mb-1">
+                    Offer Expiry Date (Optional)
+                  </label>
+                  <input
+                    type="date"
+                    value={offerExpiresAt}
+                    onChange={(e) => setOfferExpiresAt(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-200 mb-1">
+                    Intended Audience Hint (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={offerAudienceHint}
+                    onChange={(e) => setOfferAudienceHint(e.target.value)}
+                    placeholder="e.g., US borrowers with 680+ credit consolidating high-APR card debt"
+                    className="w-full px-3 py-2 rounded-lg"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-200 mb-1">
+                  Owner Research Notes / Key Points to Cover (Optional)
+                </label>
+                <textarea
+                  rows={2}
+                  value={offerNotes}
+                  onChange={(e) => setOfferNotes(e.target.value)}
+                  placeholder="Optional verified details to highlight (e.g., no prepayment penalty, soft-pull rate check)..."
+                  className="w-full px-3 py-2 rounded-lg"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#263449]">
+                <p className="text-xs text-[#94A3B8]">
+                  Published offer articles count toward the 3/week AI limit, expire publicly after 10 days, and automatically suppress CTA tracking links if paused or expired.
+                </p>
+                <button
+                  type="submit"
+                  disabled={isBuildingOfferArticle}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#10B981] hover:bg-[#059669] disabled:opacity-50 text-white text-xs sm:text-sm font-semibold cursor-pointer shadow-xs"
+                >
+                  <Sparkles className="w-4 h-4" aria-hidden="true" />
+                  <span>
+                    {isBuildingOfferArticle
+                      ? 'Researching & Building Article...'
+                      : 'Research Offer & Build SEO Article'}
+                  </span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* TAB: INDEPENDENT MANUAL ARTICLE PUBLISHER */}
+      {activeTab === 'manual-publisher' && (
+        <div className="space-y-6">
+          <div className="fintech-card p-6 space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#263449] pb-4">
+              <div>
+                <h2 className="font-display text-lg font-bold text-white">
+                  Manual Article Publisher
+                </h2>
+                <p className="text-xs text-[#94A3B8] mt-1">
+                  Publish your own Owner-written educational guides independently of the 3-articles/week AI limit. Published manual articles appear immediately on FinovaX and obey the strict 10-day public display window.
+                </p>
+              </div>
+              <span className="text-xs font-semibold px-3 py-1 rounded-lg bg-[#10B981]/15 text-[#10B981] shrink-0">
+                Unlimited · Exempt from AI Weekly Quota
+              </span>
+            </div>
+
+            <div className="space-y-4 text-xs sm:text-sm">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-semibold text-slate-200 mb-1">
+                    Article Title *
+                  </label>
+                  <input
+                    type="text"
+                    value={manualTitle}
+                    onChange={(e) => setManualTitle(e.target.value)}
+                    placeholder="e.g., How U.S. Borrowers Should Evaluate Origination Fees in 2026"
+                    className="w-full px-3 py-2 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-200 mb-1">
+                    Financial Category *
+                  </label>
+                  <select
+                    value={manualCategory}
+                    onChange={(e) => setManualCategory(e.target.value as FinancialCategoryLabel)}
+                    className="w-full px-3 py-2 rounded-lg"
+                  >
+                    {FINANCIAL_CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-200 mb-1">
+                    Custom URL Slug (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={manualSlug}
+                    onChange={(e) => setManualSlug(e.target.value)}
+                    placeholder="auto-generated-from-title"
+                    className="w-full px-3 py-2 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-200 mb-1">
+                    Official Reference Publisher (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={manualRefPublisher}
+                    onChange={(e) => setManualRefPublisher(e.target.value)}
+                    placeholder="e.g., Consumer Financial Protection Bureau"
+                    className="w-full px-3 py-2 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-200 mb-1">
+                    Official Reference HTTPS URL (Optional)
+                  </label>
+                  <input
+                    type="url"
+                    value={manualRefUrl}
+                    onChange={(e) => setManualRefUrl(e.target.value)}
+                    placeholder="https://www.consumerfinance.gov/..."
+                    className="w-full px-3 py-2 rounded-lg"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-200 mb-1">
+                  Excerpt / Meta Summary * (20–1,200 chars)
+                </label>
+                <textarea
+                  rows={2}
+                  value={manualExcerpt}
+                  onChange={(e) => setManualExcerpt(e.target.value)}
+                  placeholder="Concise educational summary displayed on FinovaX cards and search snippets..."
+                  className="w-full px-3 py-2 rounded-lg"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-200 mb-1">
+                  Full Article Body (Markdown) *
+                </label>
+                <textarea
+                  rows={12}
+                  value={manualBody}
+                  onChange={(e) => setManualBody(e.target.value)}
+                  placeholder="## Key Overview&#10;&#10;Write your educational article in Markdown with clear ## H2 headings, bullet lists, and an educational disclaimer..."
+                  className="w-full px-3 py-2 rounded-lg font-mono text-xs leading-relaxed"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-3 pt-2 border-t border-[#263449]">
+                <button
+                  type="button"
+                  disabled={isSavingManualArticle}
+                  onClick={() => void handleSubmitManualArticle(false)}
+                  className="px-4 py-2.5 rounded-xl border border-[#263449] bg-[#1C293B] hover:border-[#10B981] text-white text-xs sm:text-sm font-semibold cursor-pointer disabled:opacity-50"
+                >
+                  {isSavingManualArticle ? 'Saving...' : 'Save as Draft'}
+                </button>
+                <button
+                  type="button"
+                  disabled={isSavingManualArticle}
+                  onClick={() => void handleSubmitManualArticle(true)}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#10B981] hover:bg-[#059669] disabled:opacity-50 text-white text-xs sm:text-sm font-semibold cursor-pointer shadow-xs"
+                >
+                  <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                  <span>
+                    {isSavingManualArticle ? 'Publishing...' : 'Publish Live Now (10-Day Window)'}
+                  </span>
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -1136,6 +1681,13 @@ export function AIArticleAutopilotSection({
                           <span className="text-[#94A3B8]">·</span>
                           <span className="text-[#94A3B8]">{draft.readTime}</span>
                           <span className="text-[#94A3B8]">·</span>
+                          <span className="px-2 py-0.5 rounded bg-[#151F30] border border-[#263449] text-[11px] font-semibold text-slate-200">
+                            {draft.sourceType === 'manual'
+                              ? 'Manual (Exempt from AI Quota)'
+                              : draft.offerMeta
+                              ? 'Affiliate Offer SEO'
+                              : 'AI Autopilot'}
+                          </span>
                           <span
                             className={`px-2 py-0.5 rounded font-semibold ${
                               draft.status === 'Published'
@@ -1147,6 +1699,19 @@ export function AIArticleAutopilotSection({
                           >
                             {draft.status}
                           </span>
+                          {draft.status === 'Published' && draft.publishedAt && (
+                            <span
+                              className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
+                                isArticleFreshForPublicDisplay(draft.publishedAt)
+                                  ? 'bg-[#10B981]/15 text-[#10B981]'
+                                  : 'bg-slate-800 text-slate-300'
+                              }`}
+                            >
+                              {isArticleFreshForPublicDisplay(draft.publishedAt)
+                                ? `Public: ${getRemainingPublicDays(draft.publishedAt)}d left`
+                                : 'Expired (>10d · Hidden Publicly)'}
+                            </span>
+                          )}
                           <span
                             className={`px-2 py-0.5 rounded font-semibold ${
                               draft.qualityCheck.passed
@@ -1212,7 +1777,7 @@ export function AIArticleAutopilotSection({
                             <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
                             <span>{busy ? 'Publishing...' : 'Approve & Publish'}</span>
                           </button>
-                        ) : (
+                        ) : isArticleFreshForPublicDisplay(draft.publishedAt) ? (
                           <button
                             type="button"
                             onClick={() => onNavigatePublic(`blog/${draft.slug}`)}
@@ -1221,19 +1786,52 @@ export function AIArticleAutopilotSection({
                             <span>View Live Article</span>
                             <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
                           </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setPreviewExpiredArticle(draft)}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#263449] bg-[#1C293B] text-slate-200 text-xs font-semibold cursor-pointer"
+                          >
+                            <span>Private Archive View</span>
+                          </button>
                         )}
 
                         <button
                           type="button"
                           disabled={busy}
                           onClick={() => void handleDeleteDraft(draft)}
-                          aria-label={`Delete draft ${draft.title}`}
-                          className="p-2 rounded-lg text-slate-400 hover:text-rose-300 cursor-pointer"
+                          aria-label={`Archive protection status for ${draft.title}`}
+                          title="Historical articles are preserved permanently"
+                          className="p-2 rounded-lg text-slate-500 hover:text-slate-300 cursor-pointer"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
                     </div>
+
+                    {draft.offerMeta && (
+                      <div className="rounded-xl border border-[#10B981]/30 bg-[#1C293B] p-4 space-y-1.5 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-semibold text-[#10B981]">
+                            Affiliate Partner: {draft.offerMeta.providerName} · {draft.offerMeta.productName}
+                          </span>
+                          <span className="text-[#94A3B8]">
+                            CTA: &ldquo;{draft.offerMeta.ctaLabel}&rdquo;
+                            {draft.offerMeta.offerExpiresAt
+                              ? ` · Expires ${draft.offerMeta.offerExpiresAt.slice(0, 10)}`
+                              : ''}
+                          </span>
+                        </div>
+                        <p className="text-[#94A3B8]">{draft.offerMeta.disclosureText}</p>
+                        {(draft.offerMeta.offerExpiredOrPaused ||
+                          (draft.offerMeta.linkedOfferId &&
+                            overview.pausedOfferIds?.includes(draft.offerMeta.linkedOfferId))) && (
+                          <p className="text-amber-300 font-semibold">
+                            Offer is paused or expired — public tracking CTA will stay suppressed until renewed or unpaused.
+                          </p>
+                        )}
+                      </div>
+                    )}
 
                     {draft.failureNote && (
                       <div className="rounded-lg border border-amber-500/30 bg-amber-950/30 px-3.5 py-2 text-xs text-amber-200">
@@ -1268,67 +1866,104 @@ export function AIArticleAutopilotSection({
         <div className="space-y-6">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="fintech-card p-5 space-y-1">
-              <p className="text-xs text-[#94A3B8]">Daily Publish Cap</p>
+              <p className="text-xs text-[#94A3B8]">ISO Week AI Quota (Manual Exempt)</p>
               <p className="font-display text-2xl font-bold text-white tabular-nums">
-                {overview.metrics.publishedToday} / {overview.settings.dailyPublishLimit}
+                {overview.weeklyAiQuota?.aiPublishedCount ?? overview.metrics.publishedThisWeek} /{' '}
+                {overview.weeklyAiQuota?.limit ?? 3}
               </p>
-              <p className="text-[11px] text-[#94A3B8]">Rolling 24-hour ceiling</p>
+              <p className="text-[11px] text-[#94A3B8]">
+                {overview.weeklyAiQuota?.isoWeekKey || 'Current ISO Week'} · Strict max 3 AI articles/week
+              </p>
             </div>
             <div className="fintech-card p-5 space-y-1">
-              <p className="text-xs text-[#94A3B8]">Weekly Publish Cap</p>
+              <p className="text-xs text-[#94A3B8]">10-Day Public Display Status</p>
               <p className="font-display text-2xl font-bold text-white tabular-nums">
-                {overview.metrics.publishedThisWeek} / {overview.settings.weeklyPublishLimit}
+                {overview.metrics.freshPublicCount ?? 0} Live · {overview.metrics.expiredHiddenCount ?? 0} Archived
               </p>
-              <p className="text-[11px] text-[#94A3B8]">Rolling 7-day ceiling</p>
+              <p className="text-[11px] text-[#94A3B8]">
+                Expired (&gt;10 days) auto-hidden publicly &amp; preserved privately
+              </p>
             </div>
             <div className="fintech-card p-5 space-y-1">
-              <p className="text-xs text-[#94A3B8]">Next Scheduled Automation</p>
+              <p className="text-xs text-[#94A3B8]">Next Scheduled Slot (M/W/F 9 AM ET)</p>
               <p className="font-display text-lg font-bold text-white">
                 {overview.settings.automationEnabled
-                  ? formatDateTimeShort(overview.settings.nextRunAt)
+                  ? formatDateTimeShort(
+                      overview.nextScheduledSlot?.scheduledAtIso || overview.settings.nextRunAt
+                    )
                   : 'Paused'}
               </p>
-              <p className="text-[11px] text-[#94A3B8]">Timezone: {overview.settings.timezone}</p>
+              <p className="text-[11px] text-[#94A3B8]">
+                Timezone: {overview.settings.timezone} · Slot:{' '}
+                {overview.nextScheduledSlot?.slotKey || 'Mon/Wed/Fri 09:00 ET'}
+              </p>
             </div>
           </div>
 
           <div className="fintech-card overflow-hidden">
             <div className="px-6 py-4 border-b border-[#263449]">
               <h2 className="font-display text-base font-bold text-white">
-                Published Autopilot Article History ({publishedDrafts.length})
+                Published Article History &amp; Private Archive ({publishedDrafts.length})
               </h2>
             </div>
             {publishedDrafts.length === 0 ? (
               <div className="p-8 text-center text-sm text-[#94A3B8]">
-                No Autopilot articles published yet. Approve a draft in the Drafts &amp; Quality Gate tab to publish it.
+                No published articles yet. Approve an AI draft or publish via Manual Publisher.
               </div>
             ) : (
               <div className="divide-y divide-[#263449]">
-                {publishedDrafts.map((art) => (
-                  <div
-                    key={art.id}
-                    className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                  >
-                    <div className="space-y-1">
-                      <div className="flex items-center gap-2 text-xs text-[#94A3B8]">
-                        <span className="font-semibold text-[#10B981]">{art.categoryLabel}</span>
-                        <span>·</span>
-                        <span>Published {formatDateTimeShort(art.publishedAt)}</span>
-                        <span>·</span>
-                        <span>{art.autoPublished ? 'Controlled Auto-Publish' : 'Owner Approved'}</span>
-                      </div>
-                      <p className="text-sm font-bold text-white">{art.title}</p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => onNavigatePublic(`blog/${art.slug}`)}
-                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#10B981] hover:underline cursor-pointer shrink-0"
+                {publishedDrafts.map((art) => {
+                  const fresh = isArticleFreshForPublicDisplay(art.publishedAt);
+                  return (
+                    <div
+                      key={art.id}
+                      className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                     >
-                      <span>Open /blog/{art.slug}</span>
-                      <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                  </div>
-                ))}
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-2 text-xs text-[#94A3B8]">
+                          <span className="font-semibold text-[#10B981]">{art.categoryLabel}</span>
+                          <span>·</span>
+                          <span>
+                            {art.sourceType === 'manual' ? 'Manual Owner Article' : 'AI Article'}
+                          </span>
+                          <span>·</span>
+                          <span>Published {formatDateTimeShort(art.publishedAt)}</span>
+                          <span>·</span>
+                          <span
+                            className={`px-2 py-0.5 rounded font-semibold ${
+                              fresh
+                                ? 'bg-[#10B981]/15 text-[#10B981]'
+                                : 'bg-slate-800 text-slate-300'
+                            }`}
+                          >
+                            {fresh
+                              ? `Public (${getRemainingPublicDays(art.publishedAt)}d remaining)`
+                              : 'Expired (>10d · Private Archive)'}
+                          </span>
+                        </div>
+                        <p className="text-sm font-bold text-white">{art.title}</p>
+                      </div>
+                      {fresh ? (
+                        <button
+                          type="button"
+                          onClick={() => onNavigatePublic(`blog/${art.slug}`)}
+                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#10B981] hover:underline cursor-pointer shrink-0"
+                        >
+                          <span>Open /blog/{art.slug}</span>
+                          <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewExpiredArticle(art)}
+                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-300 hover:text-white cursor-pointer shrink-0"
+                        >
+                          <span>Inspect Private Record</span>
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -1455,9 +2090,9 @@ export function AIArticleAutopilotSection({
                   }
                   className="w-full px-3 py-2 rounded-lg text-sm"
                 >
-                  {[3, 5, 7, 10, 14].map((n) => (
+                  {[1, 2, 3].map((n) => (
                     <option key={n} value={n}>
-                      {n} article(s) / week
+                      {n} AI article(s) / week
                     </option>
                   ))}
                 </select>
@@ -1478,7 +2113,7 @@ export function AIArticleAutopilotSection({
                   }
                   className="w-full px-3 py-2 rounded-lg text-sm"
                 >
-                  {[70, 75, 78, 85, 90].map((n) => (
+                  {[85, 88, 90, 92, 95].map((n) => (
                     <option key={n} value={n}>
                       {n} / 100 minimum
                     </option>
@@ -1774,6 +2409,33 @@ export function AIArticleAutopilotSection({
                 />
               </div>
 
+              {editingDraft.offerMeta && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 rounded-xl border border-[#263449] bg-[#1C293B] p-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-200 mb-1">
+                      Offer CTA Label
+                    </label>
+                    <input
+                      type="text"
+                      value={editOfferCtaLabel}
+                      onChange={(e) => setEditOfferCtaLabel(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-200 mb-1">
+                      Offer Expiry Date
+                    </label>
+                    <input
+                      type="date"
+                      value={editOfferExpiresAt}
+                      onChange={(e) => setEditOfferExpiresAt(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg"
+                    />
+                  </div>
+                </div>
+              )}
+
               <div className="flex items-center justify-end gap-3 pt-2 border-t border-[#263449]">
                 <button
                   type="button"
@@ -1791,6 +2453,47 @@ export function AIArticleAutopilotSection({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* PRIVATE EXPIRED ARTICLE ARCHIVE MODAL */}
+      {previewExpiredArticle && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0B1220]/80 backdrop-blur-xs"
+          onClick={() => setPreviewExpiredArticle(null)}
+        >
+          <div
+            className="bg-[#151F30] border border-[#263449] rounded-2xl max-w-3xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-[#263449] pb-4">
+              <div>
+                <p className="text-xs font-semibold text-[#10B981]">
+                  Private Expired Article Record (&gt;10 Days · Hidden from Public Site &amp; Sitemap)
+                </p>
+                <h2 className="font-display text-xl font-bold text-white mt-1">
+                  {previewExpiredArticle.title}
+                </h2>
+                <p className="text-xs text-[#94A3B8] mt-1">
+                  Published {formatDateTimeShort(previewExpiredArticle.publishedAt)} · Category:{' '}
+                  {previewExpiredArticle.categoryLabel}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewExpiredArticle(null)}
+                className="p-2 rounded-lg border border-[#263449] text-slate-300 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-sm text-white font-medium">{previewExpiredArticle.excerpt}</p>
+            <div className="rounded-xl border border-[#263449] bg-[#1C293B] p-4 text-xs sm:text-sm text-slate-200 whitespace-pre-wrap leading-relaxed">
+              {previewExpiredArticle.bodyMarkdown}
+            </div>
           </div>
         </div>
       )}

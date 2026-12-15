@@ -1,0 +1,13 @@
+{
+  "firestore": {
+    "rules": "DRAFT_firestore.rules",
+    "indexes": "firestore.indexes.proposed.json"
+  },
+  "emulators": {
+    "firestore": {
+      "host": "127.0.0.1",
+      "port": 8080
+    },
+    "singleProjectMode": true
+  }
+}

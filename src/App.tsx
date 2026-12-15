@@ -3,10 +3,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Footer } from './components/Footer';
 import { GuideModal } from './components/GuideModal';
 import { Header } from './components/Header';
+import { SearchResultsPage } from './components/SearchResultsPage';
 import { OfferInspectMode } from './components/VerifiedOfferCard';
 import { VerifiedOfferModal } from './components/VerifiedOfferModal';
 import {
@@ -48,6 +49,7 @@ import {
   PRODUCT_SLUGS,
 } from './utils/router';
 import { applySeoTags } from './utils/seo';
+import { SearchResultItem, buildPublicSearchResults } from './utils/search';
 import {
   ThemeMode,
   applyThemeToDocument,
@@ -75,6 +77,13 @@ export default function App() {
   >([]);
   const [isLoadingAutopilotArticles, setIsLoadingAutopilotArticles] = useState(true);
   const [theme, setTheme] = useState<ThemeMode>(() => getStoredTheme());
+  const [searchQuery, setSearchQuery] = useState('');
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+
+  const searchResults = useMemo(
+    () => buildPublicSearchResults(searchQuery, publishedAutopilotArticles),
+    [searchQuery, publishedAutopilotArticles]
+  );
 
   useEffect(() => {
     applyThemeToDocument(theme);
@@ -169,9 +178,33 @@ export default function App() {
     if (window.location.pathname !== nextPath || window.location.hash) {
       window.history.pushState({}, '', nextPath);
     }
+    setIsSearchOpen(false);
     setCurrentPage(page);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
+
+  const handleSearchSubmit = useCallback(() => {
+    setIsSearchOpen(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const handleClearSearch = useCallback(() => {
+    setSearchQuery('');
+  }, []);
+
+  const handleSelectSearchResult = useCallback(
+    (item: SearchResultItem) => {
+      setIsSearchOpen(false);
+      if (item.guide) {
+        setActiveGuide(item.guide);
+        return;
+      }
+      if (item.page) {
+        navigate(item.page);
+      }
+    },
+    [navigate]
+  );
 
   const handleHeaderCompareClick = useCallback(() => {
     if (currentPage === 'home') {
@@ -237,12 +270,31 @@ export default function App() {
         onCompareClick={handleHeaderCompareClick}
         theme={theme}
         onToggleTheme={toggleTheme}
+        searchQuery={searchQuery}
+        searchResults={searchResults}
+        onSearchQueryChange={setSearchQuery}
+        onSearchSubmit={handleSearchSubmit}
+        onSelectSearchResult={handleSelectSearchResult}
+        onClearSearch={handleClearSearch}
       />
 
       <main className="flex-1">
+        {isSearchOpen ? (
+          <SearchResultsPage
+            query={searchQuery}
+            results={searchResults}
+            onQueryChange={setSearchQuery}
+            onClearSearch={handleClearSearch}
+            onSelectResult={handleSelectSearchResult}
+            onBackToContent={() => setIsSearchOpen(false)}
+            onNavigate={navigate}
+          />
+        ) : (
+          <>
         {currentPage === 'home' && (
           <HomePage
             verifiedOffers={verifiedOffers}
+            extraArticles={publishedAutopilotArticles}
             isLoadingOffers={isLoadingOffers}
             onNavigate={navigate}
             onSelectGuide={setActiveGuide}
@@ -254,6 +306,7 @@ export default function App() {
           <CategoryPage
             slug={currentPage}
             verifiedOffers={verifiedOffers}
+            extraArticles={publishedAutopilotArticles}
             isLoadingOffers={isLoadingOffers}
             onNavigate={navigate}
             onInspectOffer={handleInspectOffer}
@@ -349,6 +402,8 @@ export default function App() {
         )}
 
         {currentPage === 'not-found' && <NotFoundPage onNavigate={navigate} />}
+          </>
+        )}
       </main>
 
       <Footer onNavigate={navigate} />

@@ -22,6 +22,16 @@ export type SourceFeedType = 'rss' | 'atom' | 'federal-register-json' | 'treasur
 
 export type PublishingMode = 'Manual' | 'Approval' | 'Controlled Auto-Publish';
 
+export type ArticleSourceType = 'ai' | 'manual';
+
+export type ArticleLifecycleStatus =
+  | 'Draft'
+  | 'Awaiting Approval'
+  | 'Approved'
+  | 'Scheduled'
+  | 'Published'
+  | 'Rejected';
+
 export interface AutopilotSource {
   id: string;
   name: string;
@@ -44,6 +54,7 @@ export interface ResearchQueueItem {
   sourceName: string;
   sourceOrg: string;
   sourceUrl: string;
+  sourceUrlHash?: string;
   publishedAt: string;
   headline: string;
   summarySnippet: string;
@@ -90,8 +101,22 @@ export interface AutopilotArticleFaq {
   answer: string;
 }
 
+export interface ArticleOfferMeta {
+  linkedOfferId?: string | null;
+  providerName: string;
+  productName: string;
+  companyUrl: string;
+  offerLandingUrl: string;
+  affiliateTrackingUrl: string | null;
+  offerExpiresAt?: string | null;
+  ctaLabel: string;
+  disclosureText: string;
+  offerExpiredOrPaused?: boolean;
+}
+
 export interface AutopilotArticleDraft {
   id: string;
+  sourceType?: ArticleSourceType;
   researchItemId: string | null;
   firestoreArticleId: string | null;
   slug: string;
@@ -108,17 +133,72 @@ export interface AutopilotArticleDraft {
   faqs: AutopilotArticleFaq[];
   sourceReferences: SourceReference[];
   internalLinks: InternalLinkSuggestion[];
+  offerMeta?: ArticleOfferMeta | null;
   qualityCheck: QualityCheckResult;
-  status: 'Draft' | 'Awaiting Approval' | 'Approved' | 'Published' | 'Rejected';
+  status: ArticleLifecycleStatus;
   modeCreated: PublishingMode;
+  scheduleSlotKey?: string | null;
   scheduledFor: string | null;
   publishedAt: string | null;
+  expiresAt?: string | null;
   sourcePublishedAt: string | null;
+  sourceUrlHash?: string | null;
   createdAt: string;
   updatedAt: string;
   firestoreSyncedAt: string | null;
   autoPublished: boolean;
   failureNote: string | null;
+}
+
+export interface PublicArticleRecord {
+  id: string;
+  sourceType: ArticleSourceType;
+  slug: string;
+  title: string;
+  seoTitle: string;
+  seoDescription: string;
+  categoryLabel: FinancialCategoryLabel;
+  categorySlug: FinancialCategorySlug;
+  readTime: string;
+  authorName: string;
+  authorRole: string;
+  excerpt: string;
+  bodyMarkdown: string;
+  keyTakeaways: string[];
+  faqs: AutopilotArticleFaq[];
+  sourceReferences: SourceReference[];
+  offerMeta?: ArticleOfferMeta | null;
+  status: 'Published' | 'Expired';
+  publishedAt: string;
+  expiresAt: string;
+  updatedAt: string;
+}
+
+export interface SchedulerLockRecord {
+  ownerId: string;
+  slotKey: string;
+  leaseId: string;
+  status: 'running' | 'completed' | 'failed';
+  outcome: 'pending' | 'published' | 'awaiting-approval' | 'skipped-quota' | 'failed';
+  articleId: string | null;
+  attemptCount: number;
+  leaseExpiresAt: string;
+  updatedAt: string;
+}
+
+export interface WeeklyQuotaRecord {
+  ownerId: string;
+  isoWeekKey: string;
+  aiPublishedCount: number;
+  updatedAt: string;
+}
+
+export interface CategoryCoverageMetric {
+  categoryLabel: FinancialCategoryLabel;
+  categorySlug: FinancialCategorySlug;
+  totalArticles: number;
+  freshPublicCount: number;
+  lastPublishedAt: string | null;
 }
 
 export interface AutopilotSettings {
@@ -127,11 +207,17 @@ export interface AutopilotSettings {
   intervalMinutes: number;
   dailyPublishLimit: number;
   weeklyPublishLimit: number;
+  weeklyAiLimit?: number;
+  scheduleDays?: ('Monday' | 'Wednesday' | 'Friday')[];
+  publishHourEt?: number;
   preferredPublishHourUtc: number;
   timezone: string;
   requireApprovalForHighRisk: boolean;
   autoInternalLinking: boolean;
   minQualityScore: number;
+  publicDisplayDays?: number;
+  hideBaselineArticles?: boolean;
+  categoryRotationIndex?: number;
   maxTopicsPerRun: number;
   maxDraftsPerRun: number;
   lastRunAt: string | null;
@@ -144,13 +230,14 @@ export interface AutopilotExecutionLog {
   id: string;
   startedAt: string;
   finishedAt: string;
-  trigger: 'manual' | 'scheduled' | 'item-action';
+  trigger: 'manual' | 'scheduled' | 'item-action' | 'manual-publish' | 'expiry-sync' | 'offer-builder';
   status: 'success' | 'partial' | 'failed' | 'skipped';
   sourcesChecked: number;
   topicsDiscovered: number;
   articlesResearched: number;
   draftsGenerated: number;
   autoPublishedCount: number;
+  manualPublishedCount?: number;
   duplicatesSkipped: number;
   failedJobsCount: number;
   message: string;
@@ -165,6 +252,9 @@ export interface AutopilotStoreState {
   settings: AutopilotSettings;
   logs: AutopilotExecutionLog[];
   knownExternalArticles: { title: string; slug: string }[];
+  weeklyQuotas?: Record<string, WeeklyQuotaRecord>;
+  schedulerLocks?: Record<string, SchedulerLockRecord>;
+  pausedOfferIds?: string[];
 }
 
 export const CATEGORY_LABEL_TO_SLUG: Record<FinancialCategoryLabel, FinancialCategorySlug> = {
@@ -178,6 +268,17 @@ export const CATEGORY_LABEL_TO_SLUG: Record<FinancialCategoryLabel, FinancialCat
   'Banking and Savings': 'banking-savings',
 };
 
+export const CATEGORY_SLUG_TO_LABEL: Record<FinancialCategorySlug, FinancialCategoryLabel> = {
+  'personal-loans': 'Personal Loans',
+  'credit-cards': 'Credit Cards',
+  'business-loans': 'Business Loans',
+  mortgages: 'Mortgages',
+  'auto-loans': 'Auto Loans',
+  insurance: 'Insurance',
+  'credit-building': 'Credit Building',
+  'banking-savings': 'Banking and Savings',
+};
+
 export const VALID_FINANCIAL_CATEGORIES: FinancialCategoryLabel[] = [
   'Personal Loans',
   'Credit Cards',
@@ -187,4 +288,15 @@ export const VALID_FINANCIAL_CATEGORIES: FinancialCategoryLabel[] = [
   'Insurance',
   'Credit Building',
   'Banking and Savings',
+];
+
+export const VALID_CATEGORY_SLUGS: FinancialCategorySlug[] = [
+  'personal-loans',
+  'credit-cards',
+  'business-loans',
+  'mortgages',
+  'auto-loans',
+  'insurance',
+  'credit-building',
+  'banking-savings',
 ];

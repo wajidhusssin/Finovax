@@ -2,9 +2,9 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, ArrowRight, Check, ChevronDown, Info } from 'lucide-react';
 import { Breadcrumbs } from '../components/Breadcrumbs';
 import { NewsletterSection } from '../components/NewsletterSection';
-import { getArticleBySlug, getRelatedArticles } from '../data/blog';
 import { getCategoryBySlug } from '../data/categories';
 import { BlogArticle, PageSlug } from '../types';
+import { isArticleFreshForPublicDisplay } from '../utils/articleFreshness';
 import { getPathForPage } from '../utils/router';
 
 interface ArticleDetailPageProps {
@@ -20,8 +20,11 @@ export function ArticleDetailPage({
   isLoadingExtra = false,
   onNavigate,
 }: ArticleDetailPageProps) {
-  const article =
-    getArticleBySlug(slug) ?? extraArticles.find((item) => item.slug === slug);
+  const nowMs = Date.now();
+  const freshArticles = extraArticles.filter((item) =>
+    isArticleFreshForPublicDisplay(item.publishedAt, nowMs)
+  );
+  const article = freshArticles.find((item) => item.slug === slug);
   const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
 
   useEffect(() => {
@@ -61,7 +64,14 @@ export function ArticleDetailPage({
     );
   }
 
-  const relatedArticles = getRelatedArticles(article, 2);
+  const otherFresh = freshArticles.filter((candidate) => candidate.slug !== article.slug);
+  const sameCategory = otherFresh.filter(
+    (candidate) => candidate.categorySlug === article.categorySlug
+  );
+  const fallbackFresh = otherFresh.filter(
+    (candidate) => candidate.categorySlug !== article.categorySlug
+  );
+  const relatedArticles = [...sameCategory, ...fallbackFresh].slice(0, 2);
   const targetCategorySlug =
     article.categorySlug !== 'general' ? article.categorySlug : null;
   const relatedCategorySlugs =
@@ -248,6 +258,69 @@ export function ArticleDetailPage({
                   </div>
                 )}
 
+                {article.offerMeta && (() => {
+                  const offerMeta = article.offerMeta;
+                  const expiresMs = offerMeta.offerExpiresAt ? Date.parse(offerMeta.offerExpiresAt) : NaN;
+                  const isExpiredOrPaused =
+                    Boolean(offerMeta.offerExpiredOrPaused) ||
+                    !offerMeta.affiliateTrackingUrl ||
+                    (Number.isFinite(expiresMs) && expiresMs <= Date.now());
+
+                  return (
+                    <div
+                      className={`rounded-xl border p-5 sm:p-6 space-y-3 ${
+                        isExpiredOrPaused
+                          ? 'border-[#263449] bg-[#151F30]'
+                          : 'border-[#10B981]/40 bg-[#151F30]'
+                      }`}
+                    >
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                        <div className="space-y-1">
+                          <p className="text-xs font-semibold uppercase tracking-wide text-[#10B981]">
+                            {offerMeta.providerName} · {offerMeta.productName}
+                          </p>
+                          <p className="text-xs text-[#94A3B8] leading-relaxed">
+                            {offerMeta.disclosureText}
+                          </p>
+                        </div>
+
+                        {!isExpiredOrPaused && offerMeta.affiliateTrackingUrl ? (
+                          <a
+                            href={offerMeta.affiliateTrackingUrl}
+                            target="_blank"
+                            rel="noopener noreferrer sponsored"
+                            className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#10B981] hover:bg-[#059669] text-white text-sm font-semibold whitespace-nowrap transition-colors shadow-xs shrink-0"
+                          >
+                            <span>{offerMeta.ctaLabel}</span>
+                            <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                          </a>
+                        ) : (
+                          <span className="inline-flex items-center px-3.5 py-2 rounded-xl border border-[#263449] bg-[#1C293B] text-xs font-semibold text-slate-300 shrink-0">
+                            Offer Paused or Expired
+                          </span>
+                        )}
+                      </div>
+
+                      {isExpiredOrPaused && (
+                        <p className="text-xs text-slate-300 border-t border-[#263449] pt-2.5">
+                          This partner promotion is currently paused or expired. Review the independent educational guide above or compare active U.S. options in{' '}
+                          <a
+                            href={getPathForPage(targetCategorySlug || 'blog')}
+                            onClick={(e) => {
+                              e.preventDefault();
+                              onNavigate(targetCategorySlug || 'blog');
+                            }}
+                            className="text-[#10B981] font-semibold hover:underline"
+                          >
+                            {article.categoryLabel}
+                          </a>
+                          .
+                        </p>
+                      )}
+                    </div>
+                  );
+                })()}
+
                 {article.sourceReferences && article.sourceReferences.length > 0 && (
                   <div className="rounded-xl border border-[#263449] bg-[#1C293B] p-5 space-y-2.5">
                     <h2 className="font-display text-sm sm:text-base font-bold text-white">
@@ -412,40 +485,42 @@ export function ArticleDetailPage({
 
             {/* Sidebar: Related Articles */}
             <aside className="lg:col-span-4 space-y-6">
-              <div className="fintech-card p-6 space-y-4">
-                <h2 className="font-display text-lg font-bold text-white">
-                  Related Articles
-                </h2>
-                <div className="space-y-4">
-                  {relatedArticles.map((related) => (
-                    <div
-                      key={related.id}
-                      className="pb-4 last:pb-0 border-b last:border-b-0 border-[#263449] space-y-1.5"
-                    >
-                      <div className="flex items-center gap-2 text-xs text-[#94A3B8]">
-                        <span className="font-semibold text-[#10B981]">
-                          {related.categoryLabel}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span>{related.readTime}</span>
+              {relatedArticles.length > 0 && (
+                <div className="fintech-card p-6 space-y-4">
+                  <h2 className="font-display text-lg font-bold text-white">
+                    Related Articles
+                  </h2>
+                  <div className="space-y-4">
+                    {relatedArticles.map((related) => (
+                      <div
+                        key={related.id}
+                        className="pb-4 last:pb-0 border-b last:border-b-0 border-[#263449] space-y-1.5"
+                      >
+                        <div className="flex items-center gap-2 text-xs text-[#94A3B8]">
+                          <span className="font-semibold text-[#10B981]">
+                            {related.categoryLabel}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>{related.readTime}</span>
+                        </div>
+                        <h3 className="font-display text-sm font-bold text-white leading-snug">
+                          <a
+                            href={getPathForPage(`blog/${related.slug}`)}
+                            onClick={(e) => {
+                              e.preventDefault();
+                              onNavigate(`blog/${related.slug}`);
+                            }}
+                            className="hover:text-[#10B981] transition-colors"
+                          >
+                            {related.title}
+                          </a>
+                        </h3>
+                        <p className="text-xs text-[#94A3B8] line-clamp-2">{related.excerpt}</p>
                       </div>
-                      <h3 className="font-display text-sm font-bold text-white leading-snug">
-                        <a
-                          href={getPathForPage(`blog/${related.slug}`)}
-                          onClick={(e) => {
-                            e.preventDefault();
-                            onNavigate(`blog/${related.slug}`);
-                          }}
-                          className="hover:text-[#10B981] transition-colors"
-                        >
-                          {related.title}
-                        </a>
-                      </h3>
-                      <p className="text-xs text-[#94A3B8] line-clamp-2">{related.excerpt}</p>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
 
               {targetCategorySlug && (
                 <div className="bg-[#151F30] border border-[#263449] text-white rounded-2xl p-6 space-y-3 shadow-[0_12px_28px_rgba(0,0,0,0.35)]">

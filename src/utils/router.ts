@@ -1,4 +1,3 @@
-import { BLOG_ARTICLES } from '../data/blog';
 import { PageSlug, PolicyPageSlug, ProductCategorySlug, StaticPageSlug } from '../types';
 
 export const PRODUCT_SLUGS: ProductCategorySlug[] = [

@@ -1,6 +1,13 @@
 import { getFirebaseInstances } from './firebase/firebaseClient';
 import { getFirebaseConfigStatus } from './firebase/firebaseConfig';
-import { BlogArticle, ProductCategorySlug } from '../types';
+import { ArticleOfferMeta, BlogArticle, ProductCategorySlug } from '../types';
+import { ManagedOffer } from '../types/dashboard';
+import {
+  isArticleFreshForPublicDisplay,
+  MAX_PUBLIC_ARTICLE_AGE_DAYS,
+} from '../utils/articleFreshness';
+
+export type { ArticleOfferMeta };
 
 export type FinancialCategoryLabel =
   | 'Personal Loans'
@@ -96,11 +103,15 @@ export interface AutopilotArticleDraft {
   faqs: { question: string; answer: string }[];
   sourceReferences: SourceReference[];
   internalLinks: InternalLinkSuggestion[];
+  offerMeta?: ArticleOfferMeta | null;
   qualityCheck: QualityCheckResult;
+  sourceType?: 'ai' | 'manual';
   status: 'Draft' | 'Awaiting Approval' | 'Approved' | 'Published' | 'Rejected';
   modeCreated: PublishingMode;
   scheduledFor: string | null;
+  scheduleSlotKey?: string | null;
   publishedAt: string | null;
+  expiresAt?: string | null;
   sourcePublishedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -115,8 +126,13 @@ export interface AutopilotSettings {
   intervalMinutes: number;
   dailyPublishLimit: number;
   weeklyPublishLimit: number;
+  weeklyAiLimit?: number;
+  scheduleDays?: ('Monday' | 'Wednesday' | 'Friday')[];
+  publishHourEt?: number;
   preferredPublishHourUtc: number;
   timezone: string;
+  publicDisplayDays?: number;
+  hideBaselineArticles?: boolean;
   requireApprovalForHighRisk: boolean;
   autoInternalLinking: boolean;
   minQualityScore: number;
@@ -132,23 +148,46 @@ export interface AutopilotExecutionLog {
   id: string;
   startedAt: string;
   finishedAt: string;
-  trigger: 'manual' | 'scheduled' | 'item-action';
+  trigger: 'manual' | 'scheduled' | 'item-action' | 'manual-publish' | 'expiry-sync' | 'offer-builder';
   status: 'success' | 'partial' | 'failed' | 'skipped';
   sourcesChecked: number;
   topicsDiscovered: number;
   articlesResearched: number;
   draftsGenerated: number;
   autoPublishedCount: number;
+  manualPublishedCount?: number;
   duplicatesSkipped: number;
   failedJobsCount: number;
   message: string;
   errors: string[];
 }
 
+export interface CategoryCoverageMetric {
+  categoryLabel: FinancialCategoryLabel;
+  categorySlug: ProductCategorySlug;
+  totalArticles?: number;
+  publishedCount?: number;
+  freshPublicCount: number;
+  lastPublishedAt: string | null;
+}
+
 export interface AutopilotOverviewResponse {
   ok: boolean;
   aiConfigured: boolean;
+  adminSdkConfigured?: boolean;
   schedulerRunning: boolean;
+  archivedBaselineCount?: number;
+  pausedOfferIds?: string[];
+  nextScheduledSlot?: {
+    slotKey: string;
+    scheduledAtIso: string;
+  };
+  weeklyAiQuota?: {
+    isoWeekKey: string;
+    aiPublishedCount: number;
+    limit: number;
+  };
+  categoryCoverage?: CategoryCoverageMetric[];
   metrics: {
     sourcesMonitored: number;
     totalSources: number;
@@ -157,6 +196,8 @@ export interface AutopilotOverviewResponse {
     draftsGenerated: number;
     awaitingApproval: number;
     articlesPublished: number;
+    freshPublicCount?: number;
+    expiredHiddenCount?: number;
     publishedToday: number;
     publishedThisWeek: number;
     failedJobs: number;
@@ -172,6 +213,7 @@ export interface AutopilotOverviewResponse {
 
 export interface PublicPublishedAutopilotArticle extends BlogArticle {
   publishedAt?: string | null;
+  expiresAt?: string | null;
   updatedAt?: string;
   bodyMarkdown?: string;
   sourceReferences?: SourceReference[];
@@ -216,6 +258,13 @@ export function fetchAutopilotOverview(): Promise<AutopilotOverviewResponse> {
   return apiRequest<AutopilotOverviewResponse>('/api/autopilot/overview');
 }
 
+export async function fetchArchivedBaselineArticles(): Promise<BlogArticle[]> {
+  const data = await apiRequest<{ ok: boolean; articles: BlogArticle[] }>(
+    '/api/autopilot/archived-baseline'
+  );
+  return Array.isArray(data.articles) ? data.articles : [];
+}
+
 export function syncKnownArticlesWithAutopilot(
   articles: { title: string; slug: string }[]
 ): Promise<{ ok: boolean; count: number }> {
@@ -241,6 +290,56 @@ export function generateDraftForResearchItem(
   return apiRequest(`/api/autopilot/research/${encodeURIComponent(itemId)}/generate`, {
     method: 'POST',
     body: JSON.stringify({}),
+  });
+}
+
+export function generateOfferArticleRequest(input: {
+  linkedOfferId?: string | null;
+  providerName: string;
+  productName: string;
+  categoryLabel?: FinancialCategoryLabel;
+  companyUrl: string;
+  offerLandingUrl: string;
+  affiliateTrackingUrl: string;
+  offerExpiresAt?: string | null;
+  targetAudienceHint?: string;
+  notes?: string;
+}): Promise<{ ok: boolean; draft: AutopilotArticleDraft }> {
+  return apiRequest('/api/autopilot/offer-articles/generate', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export function createManualArticleRequest(input: {
+  title: string;
+  slug?: string;
+  categoryLabel: FinancialCategoryLabel;
+  excerpt: string;
+  bodyMarkdown: string;
+  seoTitle?: string;
+  seoDescription?: string;
+  keywords?: string[];
+  keyTakeaways?: string[];
+  sourceReferences?: SourceReference[];
+  offerMeta?: ArticleOfferMeta | null;
+  publishNow: boolean;
+}): Promise<{ ok: boolean; draft: AutopilotArticleDraft }> {
+  return apiRequest('/api/autopilot/manual-articles', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export function syncOfferStatesWithAutopilot(
+  offers: ManagedOffer[]
+): Promise<{ ok: boolean; pausedOfferIds: string[]; updatedDraftCount: number }> {
+  const pausedOfferIds = offers
+    .filter((o) => o.status !== 'Active')
+    .map((o) => o.id);
+  return apiRequest('/api/autopilot/offer-states/sync', {
+    method: 'POST',
+    body: JSON.stringify({ pausedOfferIds }),
   });
 }
 
@@ -329,6 +428,7 @@ export async function fetchPublicPublishedAutopilotArticles(): Promise<
       ok?: boolean;
       articles?: {
         id: string;
+        sourceType?: 'ai' | 'manual';
         slug: string;
         title: string;
         seoTitle: string;
@@ -343,35 +443,43 @@ export async function fetchPublicPublishedAutopilotArticles(): Promise<
         keyTakeaways: string[];
         faqs: { question: string; answer: string }[];
         sourceReferences: SourceReference[];
+        offerMeta?: ArticleOfferMeta | null;
         publishedAt: string | null;
+        expiresAt?: string | null;
         updatedAt: string;
       }[];
     };
     if (!data.ok || !Array.isArray(data.articles)) return [];
 
-    return data.articles.map((a) => ({
-      id: a.id,
-      slug: a.slug,
-      title: a.title,
-      seoTitle: a.seoTitle || `${a.title} | FinovaX`,
-      seoDescription: a.seoDescription || a.excerpt,
-      categorySlug: a.categorySlug || 'general',
-      categoryLabel: a.categoryLabel,
-      readTime: a.readTime || '6 min read',
-      authorName: a.authorName || 'FinovaX Editorial Research Team',
-      authorRole: a.authorRole || 'Automated Research & Editorial Review Desk',
-      excerpt: a.excerpt,
-      bodyMarkdown: a.bodyMarkdown,
-      contentParagraphs: a.bodyMarkdown
-        .split(/\n{2,}/)
-        .map((p) => p.replace(/^#+\s*/gm, '').trim())
-        .filter(Boolean),
-      keyTakeaways: a.keyTakeaways || [],
-      faqs: a.faqs || [],
-      sourceReferences: a.sourceReferences || [],
-      publishedAt: a.publishedAt,
-      updatedAt: a.updatedAt,
-    }));
+    const nowMs = Date.now();
+    return data.articles
+      .filter((a) => isArticleFreshForPublicDisplay(a.publishedAt, nowMs, MAX_PUBLIC_ARTICLE_AGE_DAYS))
+      .map((a) => ({
+        id: a.id,
+        sourceType: a.sourceType,
+        slug: a.slug,
+        title: a.title,
+        seoTitle: a.seoTitle || `${a.title} | FinovaX`,
+        seoDescription: a.seoDescription || a.excerpt,
+        categorySlug: a.categorySlug || 'general',
+        categoryLabel: a.categoryLabel,
+        readTime: a.readTime || '6 min read',
+        authorName: a.authorName || 'FinovaX Editorial Research Team',
+        authorRole: a.authorRole || 'Automated Research & Editorial Review Desk',
+        excerpt: a.excerpt,
+        bodyMarkdown: a.bodyMarkdown,
+        contentParagraphs: a.bodyMarkdown
+          .split(/\n{2,}/)
+          .map((p) => p.replace(/^#+\s*/gm, '').trim())
+          .filter(Boolean),
+        keyTakeaways: a.keyTakeaways || [],
+        faqs: a.faqs || [],
+        sourceReferences: a.sourceReferences || [],
+        offerMeta: a.offerMeta ?? null,
+        publishedAt: a.publishedAt,
+        expiresAt: a.expiresAt ?? null,
+        updatedAt: a.updatedAt,
+      }));
   } catch {
     return [];
   }

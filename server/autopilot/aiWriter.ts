@@ -7,6 +7,7 @@ import {
   type ResearchQueueItem,
   VALID_FINANCIAL_CATEGORIES,
 } from './types.ts';
+import { computeSourceUrlHash } from './backendValidator.ts';
 import {
   buildInternalLinkSuggestions,
   runQualityAndSafetyAudit,
@@ -276,6 +277,7 @@ STRICT EDITORIAL, LEGAL, AND FACTUAL RULES:
 
   return {
     id: draftId,
+    sourceType: 'ai',
     researchItemId: item.id,
     firestoreArticleId: null,
     slug: cleanSlug,
@@ -297,9 +299,12 @@ STRICT EDITORIAL, LEGAL, AND FACTUAL RULES:
     qualityCheck,
     status: initialStatus,
     modeCreated: store.settings.mode,
+    scheduleSlotKey: null,
     scheduledFor: null,
     publishedAt: null,
+    expiresAt: null,
     sourcePublishedAt: item.publishedAt,
+    sourceUrlHash: item.sourceUrlHash || computeSourceUrlHash(item.sourceUrl),
     createdAt: nowIso,
     updatedAt: nowIso,
     firestoreSyncedAt: null,

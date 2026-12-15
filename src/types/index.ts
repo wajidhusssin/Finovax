@@ -73,9 +73,23 @@ export interface ArticleStructuredSection {
   bullets?: string[];
 }
 
+export interface ArticleOfferMeta {
+  linkedOfferId?: string | null;
+  providerName: string;
+  productName: string;
+  companyUrl: string;
+  offerLandingUrl: string;
+  affiliateTrackingUrl: string | null;
+  offerExpiresAt?: string | null;
+  ctaLabel: string;
+  disclosureText: string;
+  offerExpiredOrPaused?: boolean;
+}
+
 export interface BlogArticle {
   id: string;
   slug: string;
+  sourceType?: 'ai' | 'manual';
   title: string;
   seoTitle: string;
   seoDescription: string;
@@ -99,6 +113,7 @@ export interface BlogArticle {
     url: string;
     publishedAt: string;
   }[];
+  offerMeta?: ArticleOfferMeta | null;
   publishedAt?: string | null;
   updatedAt?: string;
 }

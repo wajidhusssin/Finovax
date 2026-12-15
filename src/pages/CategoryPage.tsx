@@ -4,16 +4,17 @@ import { Breadcrumbs } from '../components/Breadcrumbs';
 import { CategoryIcon } from '../components/CategoryIcon';
 import { NewsletterSection } from '../components/NewsletterSection';
 import { OfferInspectMode, VerifiedOfferCard } from '../components/VerifiedOfferCard';
-import { BLOG_ARTICLES } from '../data/blog';
 import { getCategoryBySlug, PRODUCT_CATEGORIES } from '../data/categories';
 import { FEATURED_GUIDES } from '../data/guides';
-import { FinancialGuide, PageSlug, ProductCategorySlug } from '../types';
+import { BlogArticle, FinancialGuide, PageSlug, ProductCategorySlug } from '../types';
 import { ManagedOffer } from '../types/dashboard';
+import { isArticleFreshForPublicDisplay } from '../utils/articleFreshness';
 import { getPathForPage } from '../utils/router';
 
 interface CategoryPageProps {
   slug: ProductCategorySlug;
   verifiedOffers: ManagedOffer[];
+  extraArticles?: BlogArticle[];
   isLoadingOffers?: boolean;
   onNavigate: (page: PageSlug) => void;
   onInspectOffer: (offer: ManagedOffer, mode: OfferInspectMode) => void;
@@ -23,6 +24,7 @@ interface CategoryPageProps {
 export function CategoryPage({
   slug,
   verifiedOffers,
+  extraArticles = [],
   isLoadingOffers = false,
   onNavigate,
   onInspectOffer,
@@ -43,11 +45,15 @@ export function CategoryPage({
   const relatedGuide =
     FEATURED_GUIDES.find((g) => g.categorySlug === slug) || FEATURED_GUIDES[0];
 
-  const categoryArticles = BLOG_ARTICLES.filter(
-    (a) =>
-      a.categorySlug === slug ||
-      (a.relatedCategorySlugs && a.relatedCategorySlugs.includes(slug))
-  ).slice(0, 3);
+  const nowMs = Date.now();
+  const categoryArticles = extraArticles
+    .filter(
+      (a) =>
+        isArticleFreshForPublicDisplay(a.publishedAt, nowMs) &&
+        (a.categorySlug === slug ||
+          (a.relatedCategorySlugs && a.relatedCategorySlugs.includes(slug)))
+    )
+    .slice(0, 3);
 
   return (
     <div className="bg-[#0B1220] text-[#F8FAFC]">

@@ -78,36 +78,6 @@ const PUBLIC_ROUTE_META: Record<string, { title: string; description: string }> 
     description:
       'Read plain-English U.S. personal finance articles, APR breakdowns, mortgage estimate guides, and answers to common consumer credit questions.',
   },
-  '/blog/apr-vs-interest-rate-us-loans': {
-    title: 'APR vs. Interest Rate Explained for U.S. Loans | FinovaX',
-    description:
-      'Learn the difference between base interest rate and APR under U.S. Truth in Lending rules when comparing personal loans, auto loans, and mortgages.',
-  },
-  '/blog/credit-utilization-myths-us-cards': {
-    title: '5 Credit Utilization Myths Explained for U.S. Cardholders | FinovaX',
-    description:
-      'Understand how statement closing dates, available limits, and credit card utilization affect U.S. credit reports and scoring models.',
-  },
-  '/blog/fdic-ncua-checking-savings-checklist': {
-    title: 'FDIC vs. NCUA Deposit Insurance Guide | FinovaX',
-    description:
-      'Learn how to verify FDIC bank insurance and NCUA credit union coverage before opening a U.S. checking or high-yield savings account.',
-  },
-  '/blog/auto-loan-term-length-trap': {
-    title: 'Auto Loan Term Lengths Explained: 48 vs 60 vs 72 vs 84 Months | FinovaX',
-    description:
-      'Explore negative equity risks, vehicle depreciation, and total interest costs across 48-, 60-, 72-, and 84-month U.S. auto loan terms.',
-  },
-  '/blog/evaluating-insurance-deductibles': {
-    title: 'How to Choose Auto & Home Insurance Deductibles | FinovaX',
-    description:
-      'Learn how to compare U.S. auto and homeowners insurance deductibles alongside your liquid emergency savings fund and liability limits.',
-  },
-  '/blog/preparing-small-business-financing-packet': {
-    title: 'Small Business Financing Readiness Checklist | FinovaX',
-    description:
-      'Discover what U.S. small business lenders review before extending term loans, SBA financing, or revolving working capital lines.',
-  },
   '/about': {
     title: 'About FinovaX & Editorial Standards | FinovaX',
     description:

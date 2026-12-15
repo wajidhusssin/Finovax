@@ -7,6 +7,8 @@ import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+import { verifyAdminAllowlistViaAdminSdk } from './firestoreStore.ts';
+
 const AUTHORIZED_OWNER_UID = 'jjSzcoeDcNhewUk5NgL5IyGqU4T2';
 const AUTHORIZED_OWNER_EMAIL = 'wajid12.iub@gmail.com';
 const GOOGLE_CERTS_URL =
@@ -94,7 +96,9 @@ async function verifyFirebaseOwnerIdToken(token: string, projectId: string): Pro
   verifier.update(`${headerB64}.${payloadB64}`);
   verifier.end();
   const sigBuf = Buffer.from(signatureB64.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
-  return verifier.verify(certPem, sigBuf);
+  if (!verifier.verify(certPem, sigBuf)) return false;
+
+  return verifyAdminAllowlistViaAdminSdk(AUTHORIZED_OWNER_UID);
 }
 
 export async function requireOwnerApiAuth(
@@ -106,12 +110,13 @@ export async function requireOwnerApiAuth(
   if (!projectId) {
     // Firebase not configured -> Demo Local Mode only
     if (req.header('x-finovax-demo-owner') === 'true') {
+      res.locals.verifiedOwnerUid = AUTHORIZED_OWNER_UID;
       next();
       return;
     }
     res.status(401).json({
       ok: false,
-      error: 'Owner authentication is required to access AI Article Autopilot.',
+      error: 'Owner authentication is required to access AI Content & Publishing Center.',
     });
     return;
   }
@@ -135,6 +140,7 @@ export async function requireOwnerApiAuth(
       });
       return;
     }
+    res.locals.verifiedOwnerUid = AUTHORIZED_OWNER_UID;
     next();
   } catch (err) {
     res.status(401).json({

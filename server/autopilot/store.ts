@@ -1,6 +1,12 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { getArchivedBaselineSeeds } from './baselineArchive.ts';
+import {
+  DEFAULT_PUBLISH_HOUR_ET,
+  isArticleWithinDisplayWindow,
+  MAX_PUBLIC_ARTICLE_AGE_DAYS,
+} from './freshness.ts';
 import type {
   AutopilotArticleDraft,
   AutopilotExecutionLog,
@@ -15,38 +21,8 @@ const __dirname = path.dirname(__filename);
 const STORAGE_DIR = path.resolve(__dirname, '..', '..', 'server-data');
 const STORE_PATH = path.join(STORAGE_DIR, 'autopilot-store.json');
 
-export const EXISTING_PUBLIC_ARTICLES_SEED: { title: string; slug: string; category: string }[] = [
-  {
-    title: 'APR vs. Interest Rate: Why Both Numbers Matter on U.S. Personal and Auto Loans',
-    slug: 'apr-vs-interest-rate-us-loans',
-    category: 'Personal Loans',
-  },
-  {
-    title: 'Five Common Credit Utilization Myths When Opening or Closing Credit Cards',
-    slug: 'credit-utilization-myths-us-cards',
-    category: 'Credit Building',
-  },
-  {
-    title: 'FDIC vs. NCUA Insurance: What to Check Before Opening a Checking or Savings Account',
-    slug: 'fdic-ncua-checking-savings-checklist',
-    category: 'Banking and Savings',
-  },
-  {
-    title: '48 vs. 60 vs. 72 vs. 84 Months: How Auto Loan Term Length Changes Total Cost',
-    slug: 'auto-loan-term-length-trap',
-    category: 'Auto Loans',
-  },
-  {
-    title: 'How to Evaluate Auto and Homeowners Insurance Deductibles Without Underinsuring',
-    slug: 'evaluating-insurance-deductibles',
-    category: 'Insurance',
-  },
-  {
-    title: 'What Lenders Check Before Extending a Small Business Term Loan or Line of Credit',
-    slug: 'preparing-small-business-financing-packet',
-    category: 'Business Loans',
-  },
-];
+export const EXISTING_PUBLIC_ARTICLES_SEED: { title: string; slug: string; category: string }[] =
+  getArchivedBaselineSeeds();
 
 export const DEFAULT_US_FINANCIAL_SOURCES: AutopilotSource[] = [
   {
@@ -184,25 +160,47 @@ export const DEFAULT_US_FINANCIAL_SOURCES: AutopilotSource[] = [
     lastError: null,
     itemsDiscoveredCount: 0,
   },
+  {
+    id: 'federal-register-insurance',
+    name: 'Federal Insurance Office Notices (Federal Register API)',
+    organization: 'U.S. Treasury Federal Insurance Office',
+    url: 'https://www.federalregister.gov/api/v1/documents.json?conditions%5Bterm%5D=insurance+consumer&per_page=8',
+    type: 'federal-register-json',
+    enabled: true,
+    defaultCategory: 'Insurance',
+    trustTier: 'official-gov',
+    respectRobotsTxt: true,
+    lastCheckedAt: null,
+    lastStatus: 'never',
+    lastError: null,
+    itemsDiscoveredCount: 0,
+  },
 ];
 
 export const DEFAULT_AUTOPILOT_SETTINGS: AutopilotSettings = {
   automationEnabled: false,
   mode: 'Approval',
   intervalMinutes: 360,
-  dailyPublishLimit: 2,
-  weeklyPublishLimit: 7,
+  dailyPublishLimit: 1,
+  weeklyPublishLimit: 3,
+  weeklyAiLimit: 3,
+  scheduleDays: ['Monday', 'Wednesday', 'Friday'],
+  publishHourEt: DEFAULT_PUBLISH_HOUR_ET,
   preferredPublishHourUtc: 14,
   timezone: 'America/New_York',
   requireApprovalForHighRisk: true,
   autoInternalLinking: true,
-  minQualityScore: 78,
+  minQualityScore: 85,
+  publicDisplayDays: MAX_PUBLIC_ARTICLE_AGE_DAYS,
+  hideBaselineArticles: true,
+  categoryRotationIndex: 0,
   maxTopicsPerRun: 12,
-  maxDraftsPerRun: 2,
+  maxDraftsPerRun: 1,
   lastRunAt: null,
   nextRunAt: null,
   lastRunStatus: 'idle',
-  lastRunMessage: 'Autopilot ready. Default publishing mode is Approval (owner review required).',
+  lastRunMessage:
+    'Content Center ready. Mon/Wed/Fri 9:00 AM ET schedule, 85/100 quality gate, 10-day public window.',
 };
 
 function buildInitialStore(): AutopilotStoreState {
@@ -217,6 +215,9 @@ function buildInitialStore(): AutopilotStoreState {
       title: a.title,
       slug: a.slug,
     })),
+    weeklyQuotas: {},
+    schedulerLocks: {},
+    pausedOfferIds: [],
   };
 }
 
@@ -231,18 +232,29 @@ export function loadAutopilotStore(): AutopilotStoreState {
       const initial = buildInitialStore();
       memoryStore = {
         version: 1,
-        sources: Array.isArray(parsed.sources) && parsed.sources.length > 0 ? parsed.sources : initial.sources,
+        sources:
+          Array.isArray(parsed.sources) && parsed.sources.length > 0
+            ? parsed.sources
+            : initial.sources,
         researchQueue: Array.isArray(parsed.researchQueue) ? parsed.researchQueue : [],
         drafts: Array.isArray(parsed.drafts) ? parsed.drafts : [],
         settings: {
           ...initial.settings,
           ...(parsed.settings || {}),
+          minQualityScore: Math.max(85, Number(parsed.settings?.minQualityScore ?? 85)),
+          weeklyAiLimit: Math.min(3, Math.max(1, Number(parsed.settings?.weeklyAiLimit ?? 3))),
+          publicDisplayDays: MAX_PUBLIC_ARTICLE_AGE_DAYS,
+          hideBaselineArticles: true,
         },
         logs: Array.isArray(parsed.logs) ? parsed.logs : [],
         knownExternalArticles:
           Array.isArray(parsed.knownExternalArticles) && parsed.knownExternalArticles.length > 0
             ? parsed.knownExternalArticles
             : initial.knownExternalArticles,
+        weeklyQuotas: parsed.weeklyQuotas && typeof parsed.weeklyQuotas === 'object' ? parsed.weeklyQuotas : {},
+        schedulerLocks:
+          parsed.schedulerLocks && typeof parsed.schedulerLocks === 'object' ? parsed.schedulerLocks : {},
+        pausedOfferIds: Array.isArray(parsed.pausedOfferIds) ? parsed.pausedOfferIds : [],
       };
       return memoryStore;
     }
@@ -276,16 +288,40 @@ export function appendExecutionLog(
   state.logs = [log, ...state.logs].slice(0, 120);
 }
 
-export function getPublishedAutopilotArticles(): AutopilotArticleDraft[] {
+/**
+ * Private Owner helper returning ALL published articles regardless of age (including > 10 days expired).
+ */
+export function getAllPublishedOwnerArticles(): AutopilotArticleDraft[] {
   const store = loadAutopilotStore();
   return store.drafts
     .filter((d) => d.status === 'Published')
     .sort((a, b) => (b.publishedAt || b.updatedAt).localeCompare(a.publishedAt || a.updatedAt));
 }
 
+/**
+ * Public-safe accessor returning ONLY published articles strictly within the latest 10 days.
+ */
+export function getFreshPublicArticles(
+  days: number = MAX_PUBLIC_ARTICLE_AGE_DAYS,
+  nowMs: number = Date.now()
+): AutopilotArticleDraft[] {
+  return getAllPublishedOwnerArticles().filter((d) =>
+    isArticleWithinDisplayWindow(d.publishedAt, nowMs, days)
+  );
+}
+
+/**
+ * Alias used by public routes & sitemap to enforce the 10-day display policy everywhere.
+ */
+export function getPublishedAutopilotArticles(): AutopilotArticleDraft[] {
+  return getFreshPublicArticles(MAX_PUBLIC_ARTICLE_AGE_DAYS);
+}
+
 export function getPublishedAutopilotArticleBySlug(slug: string): AutopilotArticleDraft | undefined {
   const clean = slug.trim().toLowerCase();
-  return getPublishedAutopilotArticles().find((d) => d.slug.toLowerCase() === clean);
+  return getFreshPublicArticles(MAX_PUBLIC_ARTICLE_AGE_DAYS).find(
+    (d) => d.slug.toLowerCase() === clean
+  );
 }
 
 export function countPublishedInWindow(

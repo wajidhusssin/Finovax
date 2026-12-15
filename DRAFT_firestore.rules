@@ -1,0 +1,715 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net: deny all access by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Helpers (Pure resource.data / request.resource.data syntax)
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    // Zero-trust owner verification: requires verified email, exact owner UID/email, and admins/{uid} allowlist doc
+    function isOwnerAdmin() {
+      return isVerifiedEmail()
+        && request.auth.uid == 'jjSzcoeDcNhewUk5NgL5IyGqU4T2'
+        && request.auth.token.email == 'wajid12.iub@gmail.com'
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function isValidHttpUrl(url) {
+      return url is string && url.size() >= 8 && url.size() <= 500 && url.matches('^https?://.+');
+    }
+
+    function isValidSlug(slug) {
+      return slug is string && slug.size() >= 1 && slug.size() <= 160 && slug.matches('^[a-z0-9\\-]+$');
+    }
+
+    // 3. Existing Entity Validation Blueprints (Backward-Compatible + Additive Offer URL/Expiry Fields)
+    function isValidAffiliateOffer(data) {
+      return data.keys().hasAll([
+          'ownerId', 'providerName', 'productName', 'categorySlug', 'affiliateUrl',
+          'commissionType', 'commissionAmount', 'country', 'approvalStatus', 'status',
+          'notes', 'isDemoSeed', 'publishToPublicSite', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'providerName', 'productName', 'categorySlug', 'affiliateUrl',
+          'commissionType', 'commissionAmount', 'country', 'approvalStatus', 'status',
+          'notes', 'isDemoSeed', 'publishToPublicSite', 'createdAt', 'updatedAt',
+          'companyUrl', 'offerLandingUrl', 'offerExpiresAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.providerName is string && data.providerName.size() >= 1 && data.providerName.size() <= 120
+        && data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 160
+        && data.categorySlug in [
+          'credit-cards', 'personal-loans', 'business-loans', 'mortgages',
+          'auto-loans', 'insurance', 'credit-building', 'banking-savings'
+        ]
+        && isValidHttpUrl(data.affiliateUrl)
+        && (!('companyUrl' in data.keys()) || data.companyUrl == null || data.companyUrl == '' || isValidHttpUrl(data.companyUrl))
+        && (!('offerLandingUrl' in data.keys()) || data.offerLandingUrl == null || data.offerLandingUrl == '' || isValidHttpUrl(data.offerLandingUrl))
+        && (!('offerExpiresAt' in data.keys()) || data.offerExpiresAt == null || data.offerExpiresAt is timestamp)
+        && data.commissionType in ['CPA', 'CPL', 'RevShare', 'Flat Fee', 'Sample / TBD']
+        && data.commissionAmount is string && data.commissionAmount.size() >= 1 && data.commissionAmount.size() <= 64
+        && data.country is string && data.country.size() >= 2 && data.country.size() <= 64
+        && data.approvalStatus in ['Approved', 'Pending', 'In Review', 'Rejected', 'Sample']
+        && data.status in ['Active', 'Inactive']
+        && data.notes is string && data.notes.size() <= 1000
+        && data.isDemoSeed is bool
+        && data.publishToPublicSite is bool
+        && (!data.isDemoSeed || data.publishToPublicSite == false)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAffiliateNetwork(data) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'verticals', 'trackingProtocol', 'status',
+          'isDemoSeed', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'verticals', 'trackingProtocol', 'status',
+          'isDemoSeed', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.verticals is string && data.verticals.size() >= 1 && data.verticals.size() <= 240
+        && data.trackingProtocol is string && data.trackingProtocol.size() >= 1 && data.trackingProtocol.size() <= 160
+        && data.status in ['Demo Placeholder', 'Configured', 'Paused']
+        && data.isDemoSeed is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidArticle(data) {
+      return data.keys().hasAll([
+          'ownerId', 'slug', 'title', 'categoryLabel', 'status', 'summary',
+          'bodyMarkdown', 'isDemoSeed', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'slug', 'title', 'categoryLabel', 'status', 'summary',
+          'bodyMarkdown', 'isDemoSeed', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidSlug(data.slug)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.categoryLabel is string && data.categoryLabel.size() >= 1 && data.categoryLabel.size() <= 80
+        && data.status in ['Draft', 'Published']
+        && data.summary is string && data.summary.size() <= 1200
+        && data.bodyMarkdown is string && data.bodyMarkdown.size() <= 25000
+        && data.isDemoSeed is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCampaign(data) {
+      return data.keys().hasAll([
+          'ownerId', 'platform', 'title', 'targetCategory', 'status',
+          'scheduledDate', 'isDemoSeed', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'platform', 'title', 'targetCategory', 'status',
+          'scheduledDate', 'isDemoSeed', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.platform in ['LinkedIn', 'X / Twitter', 'YouTube Shorts', 'Facebook', 'Newsletter']
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.targetCategory is string && data.targetCategory.size() >= 1 && data.targetCategory.size() <= 80
+        && data.status in ['Draft', 'Queued', 'Paused', 'Completed']
+        && data.scheduledDate is string && data.scheduledDate.size() >= 10 && data.scheduledDate.size() <= 32
+        && data.isDemoSeed is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAffiliateClick(data) {
+      return data.keys().hasAll([
+          'ownerId', 'offerId', 'categorySlug', 'sourcePath', 'isDemoSeed', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'offerId', 'categorySlug', 'sourcePath', 'isDemoSeed', 'createdAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.offerId)
+        && data.categorySlug is string && data.categorySlug.size() >= 1 && data.categorySlug.size() <= 64
+        && data.sourcePath is string && data.sourcePath.size() >= 1 && data.sourcePath.size() <= 240
+        && data.isDemoSeed is bool
+        && data.createdAt is timestamp;
+    }
+
+    function isValidConversion(data) {
+      return data.keys().hasAll([
+          'ownerId', 'offerId', 'offerName', 'category', 'status', 'eventDate',
+          'isDemoSeed', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'offerId', 'offerName', 'category', 'status', 'eventDate',
+          'isDemoSeed', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.offerId)
+        && data.offerName is string && data.offerName.size() >= 1 && data.offerName.size() <= 160
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 80
+        && data.status in ['Approved', 'Pending', 'Declined']
+        && data.eventDate is string && data.eventDate.size() >= 10 && data.eventDate.size() <= 32
+        && data.isDemoSeed is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCommission(data) {
+      return data.keys().hasAll([
+          'ownerId', 'conversionId', 'amountCents', 'currency', 'payoutStatus',
+          'periodLabel', 'isDemoSeed', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'conversionId', 'amountCents', 'currency', 'payoutStatus',
+          'periodLabel', 'isDemoSeed', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.conversionId)
+        && data.amountCents is int && data.amountCents >= 0 && data.amountCents <= 100000000
+        && data.currency == 'USD'
+        && data.payoutStatus in ['Pending', 'Paid', 'Reversed', 'Demo']
+        && data.periodLabel is string && data.periodLabel.size() >= 1 && data.periodLabel.size() <= 32
+        && data.isDemoSeed is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspaceSetting(data) {
+      return data.keys().hasAll([
+          'ownerId', 'publicDemoNoticeEnabled', 'autoPublishOffersEnabled',
+          'defaultCountry', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'publicDemoNoticeEnabled', 'autoPublishOffersEnabled',
+          'defaultCountry', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.publicDemoNoticeEnabled is bool
+        && data.autoPublishOffersEnabled is bool
+        && data.defaultCountry is string && data.defaultCountry.size() >= 2 && data.defaultCountry.size() <= 64
+        && data.updatedAt is timestamp;
+    }
+
+    // 4. Additive AI Content, Manual Publishing & Affiliate Offer Article Helpers
+    function isValidFinancialCategoryLabel(label) {
+      return label in [
+        'Personal Loans', 'Credit Cards', 'Business Loans', 'Mortgages',
+        'Auto Loans', 'Insurance', 'Credit Building', 'Banking and Savings'
+      ];
+    }
+
+    function isValidFinancialCategorySlug(slug) {
+      return slug in [
+        'personal-loans', 'credit-cards', 'business-loans', 'mortgages',
+        'auto-loans', 'insurance', 'credit-building', 'banking-savings'
+      ];
+    }
+
+    function isValidOfferMeta(meta) {
+      return meta is map
+        && meta.keys().hasAll([
+          'providerName', 'productName', 'companyUrl', 'offerLandingUrl',
+          'ctaLabel', 'disclosureText'
+        ])
+        && meta.keys().hasOnly([
+          'linkedOfferId', 'providerName', 'productName', 'companyUrl',
+          'offerLandingUrl', 'affiliateTrackingUrl', 'offerExpiresAt',
+          'ctaLabel', 'disclosureText', 'offerExpiredOrPaused'
+        ])
+        && meta.providerName is string && meta.providerName.size() >= 1 && meta.providerName.size() <= 120
+        && meta.productName is string && meta.productName.size() >= 1 && meta.productName.size() <= 160
+        && isValidHttpUrl(meta.companyUrl)
+        && isValidHttpUrl(meta.offerLandingUrl)
+        && (!('affiliateTrackingUrl' in meta.keys()) || meta.affiliateTrackingUrl == null || isValidHttpUrl(meta.affiliateTrackingUrl))
+        && (!('linkedOfferId' in meta.keys()) || meta.linkedOfferId == null || isValidId(meta.linkedOfferId))
+        && (!('offerExpiresAt' in meta.keys()) || meta.offerExpiresAt == null || meta.offerExpiresAt is string || meta.offerExpiresAt is timestamp)
+        && (!('offerExpiredOrPaused' in meta.keys()) || meta.offerExpiredOrPaused is bool)
+        && meta.ctaLabel is string && meta.ctaLabel.size() >= 3 && meta.ctaLabel.size() <= 120
+        && meta.disclosureText is string && meta.disclosureText.size() >= 20 && meta.disclosureText.size() <= 600;
+    }
+
+    function isValidContentArticle(data) {
+      return data.keys().hasAll([
+          'ownerId', 'sourceType', 'slug', 'title', 'seoTitle', 'seoDescription',
+          'keywords', 'categoryLabel', 'categorySlug', 'readTime', 'excerpt',
+          'bodyMarkdown', 'keyTakeaways', 'faqs', 'sourceReferences', 'internalLinks',
+          'qualityScore', 'qualityCheck', 'status', 'scheduleSlotKey', 'scheduledFor',
+          'publishedAt', 'expiresAt', 'researchItemId', 'sourceUrlHash',
+          'autoPublished', 'failureNote', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'sourceType', 'slug', 'title', 'seoTitle', 'seoDescription',
+          'keywords', 'categoryLabel', 'categorySlug', 'readTime', 'excerpt',
+          'bodyMarkdown', 'keyTakeaways', 'faqs', 'sourceReferences', 'internalLinks',
+          'qualityScore', 'qualityCheck', 'status', 'scheduleSlotKey', 'scheduledFor',
+          'publishedAt', 'expiresAt', 'researchItemId', 'sourceUrlHash',
+          'autoPublished', 'failureNote', 'createdAt', 'updatedAt', 'offerMeta'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.sourceType in ['ai', 'manual']
+        && isValidSlug(data.slug)
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 200
+        && data.seoTitle is string && data.seoTitle.size() >= 1 && data.seoTitle.size() <= 160
+        && data.seoDescription is string && data.seoDescription.size() >= 1 && data.seoDescription.size() <= 320
+        && data.keywords is list && data.keywords.size() <= 15
+        && (data.keywords.size() == 0 || data.keywords[0] is string)
+        && isValidFinancialCategoryLabel(data.categoryLabel)
+        && isValidFinancialCategorySlug(data.categorySlug)
+        && data.readTime is string && data.readTime.size() >= 1 && data.readTime.size() <= 40
+        && data.excerpt is string && data.excerpt.size() <= 1200
+        && data.bodyMarkdown is string && data.bodyMarkdown.size() >= 1 && data.bodyMarkdown.size() <= 40000
+        && data.keyTakeaways is list && data.keyTakeaways.size() <= 12
+        && data.faqs is list && data.faqs.size() <= 10
+        && data.sourceReferences is list && data.sourceReferences.size() <= 15
+        && data.internalLinks is list && data.internalLinks.size() <= 12
+        && data.qualityScore is int && data.qualityScore >= 0 && data.qualityScore <= 100
+        && data.qualityCheck is map
+        && data.status in ['Draft', 'Awaiting Approval', 'Approved', 'Scheduled', 'Published', 'Rejected']
+        && (data.sourceType == 'manual' || data.status != 'Published' || data.qualityScore >= 85)
+        && (data.scheduleSlotKey == null || (data.scheduleSlotKey is string && data.scheduleSlotKey.size() <= 64))
+        && (data.scheduledFor == null || data.scheduledFor is timestamp)
+        && (data.publishedAt == null || data.publishedAt is timestamp)
+        && (data.expiresAt == null || data.expiresAt is timestamp)
+        && (data.status != 'Published' || (
+          data.publishedAt is timestamp
+          && data.expiresAt is timestamp
+          && data.expiresAt > data.publishedAt
+          && data.expiresAt <= data.publishedAt + duration.value(10, 'd')
+        ))
+        && (data.researchItemId == null || (data.researchItemId is string && data.researchItemId.size() <= 128))
+        && (data.sourceUrlHash == null || (data.sourceUrlHash is string && data.sourceUrlHash.size() <= 128))
+        && (!('offerMeta' in data.keys()) || data.offerMeta == null || isValidOfferMeta(data.offerMeta))
+        && data.autoPublished is bool
+        && (data.failureNote == null || (data.failureNote is string && data.failureNote.size() <= 600))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicArticle(data) {
+      return data.keys().hasAll([
+          'id', 'sourceType', 'slug', 'title', 'seoTitle', 'seoDescription',
+          'categoryLabel', 'categorySlug', 'readTime', 'authorName', 'authorRole',
+          'excerpt', 'bodyMarkdown', 'keyTakeaways', 'faqs', 'sourceReferences',
+          'status', 'publishedAt', 'expiresAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'sourceType', 'slug', 'title', 'seoTitle', 'seoDescription',
+          'categoryLabel', 'categorySlug', 'readTime', 'authorName', 'authorRole',
+          'excerpt', 'bodyMarkdown', 'keyTakeaways', 'faqs', 'sourceReferences',
+          'status', 'publishedAt', 'expiresAt', 'updatedAt', 'offerMeta'
+        ])
+        && !('ownerId' in data.keys())
+        && isValidId(data.id)
+        && data.sourceType in ['ai', 'manual']
+        && isValidSlug(data.slug)
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 200
+        && data.seoTitle is string && data.seoTitle.size() >= 1 && data.seoTitle.size() <= 160
+        && data.seoDescription is string && data.seoDescription.size() >= 1 && data.seoDescription.size() <= 320
+        && isValidFinancialCategoryLabel(data.categoryLabel)
+        && isValidFinancialCategorySlug(data.categorySlug)
+        && data.readTime is string && data.readTime.size() >= 1 && data.readTime.size() <= 40
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 100
+        && data.authorRole is string && data.authorRole.size() >= 1 && data.authorRole.size() <= 120
+        && data.excerpt is string && data.excerpt.size() <= 1200
+        && data.bodyMarkdown is string && data.bodyMarkdown.size() >= 1 && data.bodyMarkdown.size() <= 40000
+        && data.keyTakeaways is list && data.keyTakeaways.size() <= 12
+        && data.faqs is list && data.faqs.size() <= 10
+        && data.sourceReferences is list && data.sourceReferences.size() <= 15
+        && (!('offerMeta' in data.keys()) || data.offerMeta == null || isValidOfferMeta(data.offerMeta))
+        && data.status in ['Published', 'Expired']
+        && data.publishedAt is timestamp
+        && data.expiresAt is timestamp
+        && data.expiresAt > data.publishedAt
+        && data.expiresAt <= data.publishedAt + duration.value(10, 'd')
+        && data.updatedAt is timestamp;
+    }
+
+    // Query-provable public list predicate: pairs with Firestore query filters
+    // where('status', '==', 'Published') + where('publishedAt', '<=', now) + where('expiresAt', '>', now) + limit(<= 30).
+    // Note: expiresAt <= publishedAt + 10d is guaranteed unconditionally at write time (isValidPublicArticle)
+    // and verified directly on single-doc allow get (isPublicFreshArticle).
+    function isPublicListableArticle(data) {
+      return data.status == 'Published'
+        && data.publishedAt <= request.time
+        && data.expiresAt > request.time;
+    }
+
+    function isPublicFreshArticle(data) {
+      return isPublicListableArticle(data)
+        && data.expiresAt <= data.publishedAt + duration.value(10, 'd');
+    }
+
+    function isValidAiResearchItem(data) {
+      return data.keys().hasAll([
+          'ownerId', 'sourceId', 'sourceName', 'sourceOrg', 'sourceUrl',
+          'publishedAt', 'headline', 'summarySnippet', 'suggestedCategory',
+          'status', 'similarityScore', 'duplicateOfTitle', 'draftId', 'error', 'discoveredAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'sourceId', 'sourceName', 'sourceOrg', 'sourceUrl', 'sourceUrlHash',
+          'publishedAt', 'headline', 'summarySnippet', 'suggestedCategory',
+          'status', 'similarityScore', 'duplicateOfTitle', 'draftId', 'error', 'discoveredAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && isValidId(data.sourceId)
+        && isValidHttpUrl(data.sourceUrl)
+        && data.headline is string && data.headline.size() >= 3 && data.headline.size() <= 300
+        && data.summarySnippet is string && data.summarySnippet.size() <= 3000
+        && isValidFinancialCategoryLabel(data.suggestedCategory)
+        && data.status in ['queued', 'researching', 'drafted', 'duplicate-skipped', 'failed']
+        && data.similarityScore is number && data.similarityScore >= 0 && data.similarityScore <= 1;
+    }
+
+    function isValidAiContentSource(data) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'organization', 'url', 'type', 'enabled',
+          'defaultCategory', 'trustTier', 'respectRobotsTxt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 3 && data.name.size() <= 120
+        && data.organization is string && data.organization.size() >= 2 && data.organization.size() <= 140
+        && isValidHttpUrl(data.url)
+        && data.type in ['rss', 'atom', 'federal-register-json', 'treasury-fiscal-json']
+        && data.enabled is bool
+        && isValidFinancialCategoryLabel(data.defaultCategory)
+        && data.trustTier in ['official-gov', 'reputable-us-media']
+        && data.respectRobotsTxt is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAiContentSettings(data) {
+      return data.keys().hasAll([
+          'ownerId', 'automationEnabled', 'mode', 'weeklyAiLimit',
+          'scheduleDays', 'publishHourEt', 'timezone', 'minQualityScore',
+          'publicDisplayDays', 'hideBaselineArticles', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.automationEnabled is bool
+        && data.mode in ['Manual', 'Approval', 'Controlled Auto-Publish']
+        && data.weeklyAiLimit is int && data.weeklyAiLimit >= 1 && data.weeklyAiLimit <= 3
+        && data.scheduleDays is list && data.scheduleDays.size() == 3
+        && data.publishHourEt is int && data.publishHourEt >= 0 && data.publishHourEt <= 23
+        && data.timezone == 'America/New_York'
+        && data.minQualityScore is int && data.minQualityScore >= 85 && data.minQualityScore <= 100
+        && data.publicDisplayDays == 10
+        && data.hideBaselineArticles == true
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAiActivityLog(data) {
+      return data.keys().hasAll([
+          'ownerId', 'startedAt', 'finishedAt', 'trigger', 'status',
+          'sourcesChecked', 'topicsDiscovered', 'articlesResearched',
+          'draftsGenerated', 'autoPublishedCount', 'duplicatesSkipped',
+          'failedJobsCount', 'message', 'errors'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.trigger in ['manual', 'scheduled', 'item-action', 'manual-publish', 'expiry-sync', 'offer-builder']
+        && data.status in ['success', 'partial', 'failed', 'skipped']
+        && data.message is string && data.message.size() <= 1000
+        && data.errors is list && data.errors.size() <= 50;
+    }
+
+    // 5. Existing Collection Rules (Zero-Trust Owner-Only Access using strict resource.data / request.resource.data)
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isVerifiedEmail() && isValidId(adminId) && request.auth.uid == adminId;
+      allow list, create, update, delete: if false;
+    }
+
+    match /affiliateOffers/{offerId} {
+      allow get: if isValidId(offerId) && isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+      allow list: if isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(offerId)
+        && isOwnerAdmin()
+        && isValidAffiliateOffer(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isValidId(offerId)
+        && isOwnerAdmin()
+        && resource.data.ownerId == request.auth.uid
+        && isValidAffiliateOffer(request.resource.data)
+        && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'providerName', 'productName', 'categorySlug', 'affiliateUrl',
+          'commissionType', 'commissionAmount', 'country', 'approvalStatus',
+          'status', 'notes', 'publishToPublicSite', 'updatedAt',
+          'companyUrl', 'offerLandingUrl', 'offerExpiresAt'
+        ]);
+      allow delete: if isValidId(offerId) && isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /affiliateNetworks/{networkId} {
+      allow get: if isValidId(networkId) && isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+      allow list: if isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(networkId)
+        && isOwnerAdmin()
+        && isValidAffiliateNetwork(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isValidId(networkId)
+        && isOwnerAdmin()
+        && resource.data.ownerId == request.auth.uid
+        && isValidAffiliateNetwork(request.resource.data)
+        && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'name', 'verticals', 'trackingProtocol', 'status', 'updatedAt'
+        ]);
+      allow delete: if isValidId(networkId) && isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /articles/{articleId} {
+      allow get: if isValidId(articleId) && isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+      allow list: if isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(articleId)
+        && isOwnerAdmin()
+        && isValidArticle(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isValidId(articleId)
+        && isOwnerAdmin()
+        && resource.data.ownerId == request.auth.uid
+        && isValidArticle(request.resource.data)
+        && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'slug', 'title', 'categoryLabel', 'status', 'summary', 'bodyMarkdown', 'updatedAt'
+        ]);
+      allow delete: if isValidId(articleId) && isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /campaigns/{campaignId} {
+      allow get: if isValidId(campaignId) && isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+      allow list: if isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(campaignId)
+        && isOwnerAdmin()
+        && isValidCampaign(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isValidId(campaignId)
+        && isOwnerAdmin()
+        && resource.data.ownerId == request.auth.uid
+        && isValidCampaign(request.resource.data)
+        && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'platform', 'title', 'targetCategory', 'status', 'scheduledDate', 'updatedAt'
+        ]);
+      allow delete: if isValidId(campaignId) && isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /affiliateClicks/{clickId} {
+      allow get: if isValidId(clickId) && isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+      allow list: if isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(clickId)
+        && isOwnerAdmin()
+        && isValidAffiliateClick(request.resource.data)
+        && exists(/databases/$(database)/documents/affiliateOffers/$(request.resource.data.offerId))
+        && request.resource.data.createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(clickId) && isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /conversions/{conversionId} {
+      allow get: if isValidId(conversionId) && isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+      allow list: if isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(conversionId)
+        && isOwnerAdmin()
+        && isValidConversion(request.resource.data)
+        && exists(/databases/$(database)/documents/affiliateOffers/$(request.resource.data.offerId))
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isValidId(conversionId)
+        && isOwnerAdmin()
+        && resource.data.ownerId == request.auth.uid
+        && resource.data.status != 'Approved'
+        && isValidConversion(request.resource.data)
+        && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.offerId == resource.data.offerId
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isValidId(conversionId) && isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /commissions/{commissionId} {
+      allow get: if isValidId(commissionId) && isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+      allow list: if isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(commissionId)
+        && isOwnerAdmin()
+        && isValidCommission(request.resource.data)
+        && exists(/databases/$(database)/documents/conversions/$(request.resource.data.conversionId))
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isValidId(commissionId)
+        && isOwnerAdmin()
+        && resource.data.ownerId == request.auth.uid
+        && resource.data.payoutStatus != 'Paid'
+        && isValidCommission(request.resource.data)
+        && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.conversionId == resource.data.conversionId
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['payoutStatus', 'updatedAt']);
+      allow delete: if isValidId(commissionId) && isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+      allow list: if isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(settingId)
+        && isOwnerAdmin()
+        && isValidWorkspaceSetting(request.resource.data)
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isValidId(settingId)
+        && isOwnerAdmin()
+        && resource.data.ownerId == request.auth.uid
+        && isValidWorkspaceSetting(request.resource.data)
+        && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'publicDemoNoticeEnabled', 'autoPublishOffersEnabled', 'defaultCountry', 'updatedAt'
+        ]);
+      allow delete: if isValidId(settingId) && isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+    }
+
+    // 6. Proposed Additive AI Content & Publishing Collections (Strict resource.data / request.resource.data)
+    match /contentArticles/{articleId} {
+      allow get: if isValidId(articleId) && isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+      allow list: if isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(articleId)
+        && isOwnerAdmin()
+        && isValidContentArticle(request.resource.data)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isValidId(articleId)
+        && isOwnerAdmin()
+        && resource.data.ownerId == request.auth.uid
+        && isValidContentArticle(request.resource.data)
+        && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.sourceType == resource.data.sourceType
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time
+        && (resource.data.status != 'Published' || (
+          request.resource.data.publishedAt == resource.data.publishedAt
+          && request.resource.data.expiresAt == resource.data.expiresAt
+        ));
+      allow delete: if false;
+    }
+
+    match /publicArticles/{articleId} {
+      allow get: if isValidId(articleId) && (isPublicFreshArticle(resource.data) || isOwnerAdmin());
+      allow list: if (isPublicListableArticle(resource.data) && request.query.limit is int && request.query.limit <= 30) || isOwnerAdmin();
+      allow create: if isValidId(articleId)
+        && isOwnerAdmin()
+        && isValidPublicArticle(request.resource.data)
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isValidId(articleId)
+        && isOwnerAdmin()
+        && isValidPublicArticle(request.resource.data)
+        && request.resource.data.updatedAt == request.time
+        && (resource.data.status != 'Published' || (
+          request.resource.data.publishedAt == resource.data.publishedAt
+          && request.resource.data.expiresAt == resource.data.expiresAt
+        ));
+      allow delete: if false;
+    }
+
+    // Deletion permanently disabled on aiResearchQueue to preserve URL dedup & audit history
+    match /aiResearchQueue/{itemId} {
+      allow get: if isValidId(itemId) && isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+      allow list: if isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(itemId) && isOwnerAdmin() && isValidAiResearchItem(request.resource.data);
+      allow update: if isValidId(itemId)
+        && isOwnerAdmin()
+        && resource.data.ownerId == request.auth.uid
+        && isValidAiResearchItem(request.resource.data)
+        && request.resource.data.ownerId == resource.data.ownerId;
+      allow delete: if false;
+    }
+
+    match /aiContentSources/{sourceId} {
+      allow get: if isValidId(sourceId) && isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+      allow list: if isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(sourceId)
+        && isOwnerAdmin()
+        && isValidAiContentSource(request.resource.data)
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isValidId(sourceId)
+        && isOwnerAdmin()
+        && resource.data.ownerId == request.auth.uid
+        && isValidAiContentSource(request.resource.data)
+        && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isValidId(sourceId) && isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+    }
+
+    match /aiContentSettings/{settingId} {
+      allow get: if isValidId(settingId) && isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+      allow list: if isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(settingId)
+        && isOwnerAdmin()
+        && isValidAiContentSettings(request.resource.data)
+        && request.resource.data.updatedAt == request.time;
+      allow update: if isValidId(settingId)
+        && isOwnerAdmin()
+        && resource.data.ownerId == request.auth.uid
+        && isValidAiContentSettings(request.resource.data)
+        && request.resource.data.ownerId == resource.data.ownerId
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /aiActivityLogs/{logId} {
+      allow get: if isValidId(logId) && isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+      allow list: if isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(logId) && isOwnerAdmin() && isValidAiActivityLog(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    // Server-side Admin SDK transactions enforce slot leases and weekly AI quota atomically
+    match /aiSchedulerLocks/{slotKey} {
+      allow get: if isValidId(slotKey) && isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+      allow list: if isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+
+    match /aiWeeklyQuotas/{weekKey} {
+      allow get: if isValidId(weekKey) && isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+      allow list: if isOwnerAdmin() && resource.data.ownerId == request.auth.uid;
+      allow create, update, delete: if false;
+    }
+  }
+}

@@ -21,6 +21,14 @@ export const FIRESTORE_COLLECTIONS = {
   commissions: 'commissions',
   settings: 'settings',
   admins: 'admins',
+  contentArticles: 'contentArticles',
+  publicArticles: 'publicArticles',
+  aiResearchQueue: 'aiResearchQueue',
+  aiContentSources: 'aiContentSources',
+  aiContentSettings: 'aiContentSettings',
+  aiActivityLogs: 'aiActivityLogs',
+  aiSchedulerLocks: 'aiSchedulerLocks',
+  aiWeeklyQuotas: 'aiWeeklyQuotas',
 } as const;
 
 export type FirestoreCollectionName =

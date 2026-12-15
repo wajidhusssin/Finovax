@@ -9,6 +9,7 @@ import {
   Plus,
   RotateCcw,
   Search,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -41,6 +42,7 @@ interface ManageOffersSectionProps {
   onToggleOfferStatus: (offer: ManagedOffer) => Promise<DatabaseOperationResult<ManagedOffer>>;
   onDeleteOffer: (id: string) => Promise<DatabaseOperationResult<void>>;
   onResetOffers: () => Promise<DatabaseOperationResult<ManagedOffer[]>>;
+  onBuildOfferArticle?: (offer: ManagedOffer) => void;
 }
 
 interface OfferFormState {
@@ -79,6 +81,7 @@ export function ManageOffersSection({
   onToggleOfferStatus,
   onDeleteOffer,
   onResetOffers,
+  onBuildOfferArticle,
 }: ManageOffersSectionProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
@@ -468,6 +471,18 @@ export function ManageOffersSection({
                           </div>
                         ) : (
                           <div className="inline-flex items-center gap-1.5">
+                            {onBuildOfferArticle && (
+                              <button
+                                type="button"
+                                onClick={() => onBuildOfferArticle(offer)}
+                                aria-label={`Build SEO Article for ${offer.productName}`}
+                                title="Build Affiliate SEO Article"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#059669]/10 text-[#059669] hover:bg-[#059669]/20 text-xs font-semibold cursor-pointer"
+                              >
+                                <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span className="hidden xl:inline">SEO Article</span>
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => openEditModal(offer)}

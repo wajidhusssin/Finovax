@@ -10,7 +10,6 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { BLOG_ARTICLES } from '../../data/blog';
 import { PRODUCT_CATEGORIES } from '../../data/categories';
 import {
   ARTICLE_FIELD_LIMITS,
@@ -29,7 +28,7 @@ import {
   validateAndSanitizeCampaignInput,
 } from '../../services/database/collections';
 import { DatabaseRuntimeStatus } from '../../services/database/databaseService';
-import { PageSlug } from '../../types';
+import { BlogArticle, PageSlug } from '../../types';
 import {
   CalendarTask,
   DashboardSectionId,
@@ -220,6 +219,7 @@ export function AIContentStudioSection({
 /* 3. Content Manager */
 interface ContentManagerProps {
   localDrafts: ManagedArticleItem[];
+  archivedBaselineArticles?: BlogArticle[];
   dbStatus: DatabaseRuntimeStatus;
   isLoading: boolean;
   dbError: string | null;
@@ -239,6 +239,7 @@ interface ContentManagerProps {
 
 export function ContentManagerSection({
   localDrafts,
+  archivedBaselineArticles = [],
   dbStatus,
   isLoading,
   dbError,
@@ -250,6 +251,7 @@ export function ContentManagerSection({
 }: ContentManagerProps) {
   const [newTitle, setNewTitle] = useState('');
   const [newCategory, setNewCategory] = useState(PRODUCT_CATEGORIES[0]?.title || 'Credit Cards');
+  const [previewBaselineArticle, setPreviewBaselineArticle] = useState<BlogArticle | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [busyDraftId, setBusyDraftId] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -517,10 +519,11 @@ export function ContentManagerSection({
         <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between gap-4">
           <div>
             <h2 className="font-display text-base font-bold text-[#10243A]">
-              All Articles &amp; Local Drafts
+              Workspace Drafts &amp; Private Archived Baseline
             </h2>
             <p className="text-xs text-slate-500">
-              {BLOG_ARTICLES.length} published public articles · {localDrafts.length}{' '}
+              {archivedBaselineArticles.length} archived baseline guides (hidden from public) ·{' '}
+              {localDrafts.length}{' '}
               {dbStatus.canPersistToCloud ? 'Firestore workspace drafts' : 'local browser drafts'}
               {isLoading ? ' · Loading drafts...' : ''}
             </p>
@@ -597,21 +600,23 @@ export function ContentManagerSection({
                   </tr>
                 );
               })}
-              {BLOG_ARTICLES.map((article) => (
+              {archivedBaselineArticles.map((article) => (
                 <tr key={article.id} className="hover:bg-slate-50/70">
                   <td className="py-3 px-6 font-medium text-[#10243A]">{article.title}</td>
                   <td className="py-3 px-4 text-slate-600">{article.categoryLabel}</td>
-                  <td className="py-3 px-4 text-xs text-slate-500">Public Site</td>
+                  <td className="py-3 px-4 text-xs text-slate-500">Archived Baseline (Private)</td>
                   <td className="py-3 px-4">
-                    <span className="text-xs font-semibold text-[#059669]">Published</span>
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold bg-slate-100 text-slate-600">
+                      Hidden from Public
+                    </span>
                   </td>
                   <td className="py-3 px-6 text-right">
                     <button
                       type="button"
-                      onClick={() => onNavigatePublic(`blog/${article.slug}`)}
-                      className="text-xs font-semibold text-[#10243A] hover:text-[#059669] cursor-pointer"
+                      onClick={() => setPreviewBaselineArticle(article)}
+                      className="text-xs font-semibold text-[#059669] hover:underline cursor-pointer"
                     >
-                      Open
+                      Read Privately
                     </button>
                   </td>
                 </tr>
@@ -620,6 +625,77 @@ export function ContentManagerSection({
           </table>
         </div>
       </div>
+
+      {previewBaselineArticle && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="private-baseline-modal-title"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0A1829]/65 backdrop-blur-xs"
+          onClick={() => setPreviewBaselineArticle(null)}
+        >
+          <div
+            className="bg-white rounded-2xl border border-slate-200 max-w-3xl w-full max-h-[90vh] overflow-y-auto shadow-xl p-6 sm:p-8 space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-4">
+              <div className="space-y-1">
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-semibold bg-slate-100 text-slate-700">
+                  Owner Private Archive · Hidden from Public Website &amp; Search
+                </span>
+                <h2
+                  id="private-baseline-modal-title"
+                  className="font-display text-xl font-bold text-[#10243A]"
+                >
+                  {previewBaselineArticle.title}
+                </h2>
+                <p className="text-xs text-slate-500">
+                  {previewBaselineArticle.categoryLabel} · {previewBaselineArticle.readTime} ·{' '}
+                  {previewBaselineArticle.authorName}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewBaselineArticle(null)}
+                aria-label="Close private article preview"
+                className="w-9 h-9 rounded-lg border border-slate-200 flex items-center justify-center text-slate-600 hover:bg-slate-50 cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-sm font-medium text-[#10243A] leading-relaxed">
+              {previewBaselineArticle.excerpt}
+            </p>
+
+            {previewBaselineArticle.structuredSections &&
+            previewBaselineArticle.structuredSections.length > 0 ? (
+              <div className="space-y-5">
+                {previewBaselineArticle.structuredSections.map((sec) => (
+                  <div key={sec.heading} className="space-y-2">
+                    <h3 className="font-display text-base font-bold text-[#10243A]">
+                      {sec.heading}
+                    </h3>
+                    {sec.paragraphs.map((p, idx) => (
+                      <p key={idx} className="text-sm text-slate-700 leading-relaxed">
+                        {p}
+                      </p>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {previewBaselineArticle.contentParagraphs.map((p, idx) => (
+                  <p key={idx} className="text-sm text-slate-700 leading-relaxed">
+                    {p}
+                  </p>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {editingDraft && (
         <div

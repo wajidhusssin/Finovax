@@ -1,4 +1,4 @@
-import { FinancialGuide } from '../types';
+import type { FinancialGuide } from '../types/index.ts';
 
 export const FEATURED_GUIDES: FinancialGuide[] = [
   {

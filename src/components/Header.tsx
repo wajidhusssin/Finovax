@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Menu, X } from 'lucide-react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
+import { ArrowRight, ChevronDown, Menu, Search, X } from 'lucide-react';
 import { PRODUCT_CATEGORIES } from '../data/categories';
 import { PageSlug } from '../types';
 import { getPathForPage } from '../utils/router';
+import { SearchResultItem } from '../utils/search';
 import { CategoryIcon } from './CategoryIcon';
 import { FinovaXLogo } from './FinovaXLogo';
+import { SearchHighlightText } from './SearchHighlightText';
 import { ThemeToggleButton } from './ThemeToggleButton';
 import { ThemeMode } from '../utils/theme';
 
@@ -14,6 +16,12 @@ interface HeaderProps {
   onCompareClick: () => void;
   theme: ThemeMode;
   onToggleTheme: () => void;
+  searchQuery: string;
+  searchResults: SearchResultItem[];
+  onSearchQueryChange: (nextQuery: string) => void;
+  onSearchSubmit: () => void;
+  onSelectSearchResult: (item: SearchResultItem) => void;
+  onClearSearch: () => void;
 }
 
 export function Header({
@@ -22,21 +30,36 @@ export function Header({
   onCompareClick,
   theme,
   onToggleTheme,
+  searchQuery,
+  searchResults,
+  onSearchQueryChange,
+  onSearchSubmit,
+  onSelectSearchResult,
+  onClearSearch,
 }: HeaderProps) {
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [searchFocused, setSearchFocused] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const searchContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
         setCategoriesOpen(false);
       }
+      if (
+        searchContainerRef.current &&
+        !searchContainerRef.current.contains(event.target as Node)
+      ) {
+        setSearchFocused(false);
+      }
     }
     function handleEscape(event: KeyboardEvent) {
       if (event.key === 'Escape') {
         setCategoriesOpen(false);
         setMobileMenuOpen(false);
+        setSearchFocused(false);
       }
     }
     document.addEventListener('mousedown', handleClickOutside);
@@ -48,15 +71,71 @@ export function Header({
   }, []);
 
   const isCategoryPage = PRODUCT_CATEGORIES.some((cat) => cat.slug === currentPage);
+  const hasQuery = searchQuery.trim().length > 0;
+  const showDropdown = searchFocused && hasQuery;
+  const previewResults = searchResults.slice(0, 6);
 
   const handleLinkClick = (page: PageSlug) => {
     setCategoriesOpen(false);
     setMobileMenuOpen(false);
+    setSearchFocused(false);
     onNavigate(page);
+  };
+
+  const handleSearchFormSubmit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setCategoriesOpen(false);
+    setMobileMenuOpen(false);
+    setSearchFocused(false);
+    onSearchSubmit();
   };
 
   return (
     <header className="sticky top-0 z-40 bg-[#0A101C]/95 backdrop-blur-md border-b border-[#263449]">
+      {/* Latest Offers Marquee Banner */}
+      <div className="marquee-banner-strip bg-[#070D18] border-b border-[#263449] py-1.5 px-4 overflow-hidden relative text-xs font-medium transition-colors">
+        <div className="max-w-[1200px] mx-auto flex items-center gap-3">
+          <span className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#10B981]/20 text-[#10B981] font-bold text-[11px] uppercase tracking-wider border border-[#10B981]/30">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#10B981] animate-pulse"></span>
+            Live Offers
+          </span>
+          <div className="overflow-hidden whitespace-nowrap w-full relative">
+            <div className="animate-marquee items-center gap-8 text-white font-medium">
+              <span className="inline-flex items-center gap-2">
+                🔥 <strong className="font-bold text-inherit">0% Intro APR Credit Cards</strong> (15-21 Months No Interest)
+              </span>
+              <span className="inline-flex items-center gap-2">
+                💰 <strong className="font-bold text-inherit">U.S. Personal Loans</strong> starting at 5.99% APR ($0 Origination Fees)
+              </span>
+              <span className="inline-flex items-center gap-2">
+                🏡 <strong className="font-bold text-inherit">30-Year Fixed Mortgages</strong> & Refinance Best Rate Alerts
+              </span>
+              <span className="inline-flex items-center gap-2">
+                ⚡ <strong className="font-bold text-inherit">Business Financing</strong> up to $500k Working Capital Approved in 24h
+              </span>
+              <span className="inline-flex items-center gap-2">
+                🚗 <strong className="font-bold text-inherit">Auto Loan Refinancing</strong> - Lower Your Monthly Payment Today
+              </span>
+              <span className="inline-flex items-center gap-2">
+                🏦 <strong className="font-bold text-inherit">High-Yield Savings Accounts</strong> Earning up to 5.25% APY
+              </span>
+              <span className="inline-flex items-center gap-2">
+                🔥 <strong className="font-bold text-inherit">0% Intro APR Credit Cards</strong> (15-21 Months No Interest)
+              </span>
+              <span className="inline-flex items-center gap-2">
+                💰 <strong className="font-bold text-inherit">U.S. Personal Loans</strong> starting at 5.99% APR ($0 Origination Fees)
+              </span>
+              <span className="inline-flex items-center gap-2">
+                🏡 <strong className="font-bold text-inherit">30-Year Fixed Mortgages</strong> & Refinance Best Rate Alerts
+              </span>
+              <span className="inline-flex items-center gap-2">
+                ⚡ <strong className="font-bold text-inherit">Business Financing</strong> up to $500k Working Capital Approved in 24h
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <div className="max-w-[1200px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
         {/* Zone 1: Single-line Brand Wordmark */}
         <a
@@ -222,6 +301,164 @@ export function Header({
           >
             {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
+        </div>
+      </div>
+
+      {/* Prominent Global Search Bar (Desktop & Mobile) */}
+      <div className="border-t border-[#263449] bg-[#0B1220]/60">
+        <div
+          ref={searchContainerRef}
+          className="relative max-w-[1200px] mx-auto px-4 sm:px-6 py-2.5"
+        >
+          <form
+            role="search"
+            aria-label="Search FinovaX"
+            onSubmit={handleSearchFormSubmit}
+            className="relative flex items-center gap-2"
+          >
+            <div className="relative flex-1">
+              <button
+                type="submit"
+                aria-label="Submit search"
+                className="absolute left-3 top-1/2 -translate-y-1/2 text-[#94A3B8] hover:text-[#10B981] transition-colors cursor-pointer"
+              >
+                <Search className="w-4 h-4" aria-hidden="true" />
+              </button>
+
+              <input
+                type="search"
+                value={searchQuery}
+                onFocus={() => setSearchFocused(true)}
+                onChange={(e) => {
+                  onSearchQueryChange(e.target.value);
+                  setSearchFocused(true);
+                }}
+                placeholder="Search loans, credit cards, articles and financial guides..."
+                aria-label="Search loans, credit cards, articles and financial guides"
+                className="w-full pl-10 pr-24 py-2 rounded-xl bg-[#1C293B] border border-[#263449] text-xs sm:text-sm text-white placeholder:text-[#94A3B8] focus:outline-none focus:ring-2 focus:ring-[#10B981]/40 focus:border-[#10B981]"
+              />
+
+              <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                {hasQuery && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClearSearch();
+                      setSearchFocused(false);
+                    }}
+                    aria-label="Clear search"
+                    className="p-1 rounded-lg text-[#94A3B8] hover:text-white cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  className="px-2.5 py-1 rounded-lg bg-[#10B981] hover:bg-[#059669] text-white text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  Search
+                </button>
+              </div>
+            </div>
+          </form>
+
+          {/* Live Search Results Dropdown */}
+          {showDropdown && (
+            <div
+              role="region"
+              aria-label="Search suggestions"
+              className="absolute left-4 right-4 sm:left-6 sm:right-6 top-full mt-1.5 z-50 bg-[#151F30] border border-[#263449] rounded-2xl shadow-[0_24px_60px_rgba(0,0,0,0.45)] overflow-hidden"
+            >
+              {previewResults.length === 0 ? (
+                <div className="p-5 text-center space-y-2.5">
+                  <p className="text-sm font-semibold text-white">
+                    No matching content found for &ldquo;{searchQuery.trim()}&rdquo;
+                  </p>
+                  <p className="text-xs text-[#94A3B8]">
+                    Try another keyword like &ldquo;Personal Loans&rdquo;, &ldquo;APR&rdquo;,
+                    &ldquo;Credit Cards&rdquo;, &ldquo;Mortgages&rdquo;, or &ldquo;FDIC&rdquo;.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClearSearch();
+                      setSearchFocused(false);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#263449] bg-[#1C293B] hover:border-[#10B981] text-xs font-semibold text-white cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5 text-[#10B981]" aria-hidden="true" />
+                    <span>Clear search</span>
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div className="max-h-[60vh] overflow-y-auto divide-y divide-[#263449]/60">
+                    {previewResults.map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => {
+                          setSearchFocused(false);
+                          setMobileMenuOpen(false);
+                          onSelectSearchResult(item);
+                        }}
+                        className="w-full px-4 py-3 text-left hover:bg-[#1C293B] transition-colors flex items-start justify-between gap-3 cursor-pointer"
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                            <span className="px-2 py-0.5 rounded bg-[#10B981]/15 text-[#10B981] font-semibold">
+                              {item.contentType}
+                            </span>
+                            <span className="text-[#94A3B8] font-medium">
+                              {item.categoryLabel}
+                            </span>
+                          </div>
+                          <p className="text-sm font-semibold text-white leading-snug truncate">
+                            <SearchHighlightText text={item.title} query={searchQuery} />
+                          </p>
+                          <p className="text-xs text-[#94A3B8] line-clamp-2 leading-relaxed">
+                            <SearchHighlightText text={item.description} query={searchQuery} />
+                          </p>
+                        </div>
+                        <ArrowRight
+                          className="w-4 h-4 text-[#10B981] shrink-0 mt-1"
+                          aria-hidden="true"
+                        />
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="px-4 py-2.5 bg-[#0A101C] border-t border-[#263449] flex items-center justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchFocused(false);
+                        onSearchSubmit();
+                      }}
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#10B981] hover:underline cursor-pointer"
+                    >
+                      <span>
+                        View all {searchResults.length}{' '}
+                        {searchResults.length === 1 ? 'result' : 'results'}
+                      </span>
+                      <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClearSearch();
+                        setSearchFocused(false);
+                      }}
+                      className="text-xs font-medium text-[#94A3B8] hover:text-white cursor-pointer"
+                    >
+                      Clear search
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
         </div>
       </div>
 

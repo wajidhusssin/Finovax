@@ -13,15 +13,16 @@ import { motion } from 'motion/react';
 import { CategoryIcon } from '../components/CategoryIcon';
 import { NewsletterSection } from '../components/NewsletterSection';
 import { OfferInspectMode, VerifiedOfferCard } from '../components/VerifiedOfferCard';
-import { BLOG_ARTICLES } from '../data/blog';
 import { getCategoryBySlug, PRODUCT_CATEGORIES } from '../data/categories';
 import { FEATURED_GUIDES } from '../data/guides';
-import { FinancialGuide, PageSlug, ProductCategorySlug } from '../types';
+import { BlogArticle, FinancialGuide, PageSlug, ProductCategorySlug } from '../types';
 import { ManagedOffer } from '../types/dashboard';
+import { isArticleFreshForPublicDisplay } from '../utils/articleFreshness';
 import { getPathForPage } from '../utils/router';
 
 interface HomePageProps {
   verifiedOffers: ManagedOffer[];
+  extraArticles?: BlogArticle[];
   isLoadingOffers?: boolean;
   onNavigate: (page: PageSlug) => void;
   onSelectGuide: (guide: FinancialGuide) => void;
@@ -30,6 +31,7 @@ interface HomePageProps {
 
 export function HomePage({
   verifiedOffers,
+  extraArticles = [],
   isLoadingOffers = false,
   onNavigate,
   onSelectGuide,
@@ -42,6 +44,9 @@ export function HomePage({
   const activeOffers = verifiedOffers.filter(
     (offer) => offer.categorySlug === activeCompareSlug
   );
+  const freshLatestArticles = extraArticles
+    .filter((article) => isArticleFreshForPublicDisplay(article.publishedAt))
+    .slice(0, 3);
 
   const scrollToSection = (id: string) => {
     const el = document.getElementById(id);
@@ -429,47 +434,68 @@ export function HomePage({
             </button>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {BLOG_ARTICLES.slice(0, 3).map((article) => (
-              <article
-                key={article.id}
-                className="border border-[#263449] rounded-2xl p-6 flex flex-col justify-between gap-5 bg-[#151F30] transition-all hover:border-[#10B981]"
-              >
-                <div className="space-y-3">
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-[#94A3B8]">
-                    <span className="font-semibold text-[#10B981]">{article.categoryLabel}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{article.readTime}</span>
-                  </div>
-                  <h3 className="font-display text-lg font-bold text-white leading-snug">
-                    <a
-                      href={getPathForPage(`blog/${article.slug}`)}
-                      onClick={(e) => {
-                        e.preventDefault();
-                        onNavigate(`blog/${article.slug}`);
-                      }}
-                      className="hover:text-[#10B981] transition-colors"
-                    >
-                      {article.title}
-                    </a>
-                  </h3>
-                  <p className="text-sm text-[#94A3B8] leading-relaxed">{article.excerpt}</p>
-                </div>
-
-                <a
-                  href={getPathForPage(`blog/${article.slug}`)}
-                  onClick={(e) => {
-                    e.preventDefault();
-                    onNavigate(`blog/${article.slug}`);
-                  }}
-                  className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#10B981] hover:text-[#059669] transition-colors self-start"
+          {freshLatestArticles.length === 0 ? (
+            <div className="border border-[#263449] rounded-2xl p-8 bg-[#151F30] text-center space-y-3">
+              <p className="font-display text-lg font-bold text-white">
+                Fresh Weekly Editorial Articles Coming Soon
+              </p>
+              <p className="text-sm text-[#94A3B8] max-w-xl mx-auto leading-relaxed">
+                FinovaX features educational financial articles published within the latest 10 days. New articles publish Mondays, Wednesdays, and Fridays—meanwhile, explore our in-depth U.S. comparison guides above.
+              </p>
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={() => onNavigate('blog')}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#10B981] hover:bg-[#059669] text-white text-sm font-semibold transition-colors cursor-pointer"
                 >
-                  <span>Read Full Article</span>
-                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
-                </a>
-              </article>
-            ))}
-          </div>
+                  <BookOpen className="w-4 h-4" aria-hidden="true" />
+                  <span>Explore Guides Library</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              {freshLatestArticles.map((article) => (
+                <article
+                  key={article.id}
+                  className="border border-[#263449] rounded-2xl p-6 flex flex-col justify-between gap-5 bg-[#151F30] transition-all hover:border-[#10B981]"
+                >
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-[#94A3B8]">
+                      <span className="font-semibold text-[#10B981]">{article.categoryLabel}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{article.readTime}</span>
+                    </div>
+                    <h3 className="font-display text-lg font-bold text-white leading-snug">
+                      <a
+                        href={getPathForPage(`blog/${article.slug}`)}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          onNavigate(`blog/${article.slug}`);
+                        }}
+                        className="hover:text-[#10B981] transition-colors"
+                      >
+                        {article.title}
+                      </a>
+                    </h3>
+                    <p className="text-sm text-[#94A3B8] leading-relaxed">{article.excerpt}</p>
+                  </div>
+
+                  <a
+                    href={getPathForPage(`blog/${article.slug}`)}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      onNavigate(`blog/${article.slug}`);
+                    }}
+                    className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#10B981] hover:text-[#059669] transition-colors self-start"
+                  >
+                    <span>Read Full Article</span>
+                    <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                  </a>
+                </article>
+              ))}
+            </div>
+          )}
         </div>
       </section>
 

@@ -405,3 +405,107 @@ export async function fetchFeedFromSource(
 
   throw lastErr || new Error('Feed fetch failed.');
 }
+
+export interface PublicWebPageSummary {
+  url: string;
+  title: string;
+  metaDescription: string;
+  textExcerpt: string;
+  fetchedOk: boolean;
+  note?: string;
+}
+
+function extractHtmlMeta(html: string, attrName: string): string {
+  const regex = new RegExp(
+    `<meta[^>]+(?:name|property)=["']${attrName}["'][^>]+content=["']([^"']+)["'][^>]*>|<meta[^>]+content=["']([^"']+)["'][^>]+(?:name|property)=["']${attrName}["'][^>]*>`,
+    'i'
+  );
+  const match = regex.exec(html);
+  const raw = match?.[1] || match?.[2] || '';
+  return decodeXmlEntities(raw).slice(0, 400);
+}
+
+/**
+ * Safely fetches public company/landing page overview text for the Affiliate Offer Article Builder.
+ * Strictly HTTPS-only, blocks private/loopback DNS targets, respects robots.txt, and never follows affiliate tracking URLs.
+ */
+export async function fetchPublicWebPageSummary(rawUrl: string): Promise<PublicWebPageSummary> {
+  const safeUrl = await validateSafeExternalUrl(rawUrl);
+
+  const robots = await checkRobotsTxtAllowed(safeUrl);
+  if (!robots.allowed) {
+    return {
+      url: safeUrl.toString(),
+      title: safeUrl.hostname,
+      metaDescription: '',
+      textExcerpt: '',
+      fetchedOk: false,
+      note: robots.reason || 'Skipped page fetch to respect robots.txt policy.',
+    };
+  }
+
+  try {
+    const resp = await fetch(safeUrl.toString(), {
+      headers: {
+        'User-Agent': USER_AGENT,
+        Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9',
+      },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(12000),
+    });
+
+    if (!resp.ok) {
+      return {
+        url: safeUrl.toString(),
+        title: safeUrl.hostname,
+        metaDescription: '',
+        textExcerpt: '',
+        fetchedOk: false,
+        note: `HTTP ${resp.status} ${resp.statusText} returned by ${safeUrl.hostname}.`,
+      };
+    }
+
+    const finalUrl = resp.url ? new URL(resp.url) : safeUrl;
+    if (finalUrl.protocol !== 'https:' || finalUrl.hostname === 'localhost') {
+      return {
+        url: safeUrl.toString(),
+        title: safeUrl.hostname,
+        metaDescription: '',
+        textExcerpt: '',
+        fetchedOk: false,
+        note: 'Blocked unsafe redirect target.',
+      };
+    }
+
+    const rawHtml = await resp.text();
+    const cleanedBody = rawHtml
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+      .replace(/<svg[\s\S]*?<\/svg>/gi, ' ');
+
+    const title = extractTag(rawHtml, 'title') || finalUrl.hostname;
+    const metaDescription =
+      extractHtmlMeta(rawHtml, 'description') ||
+      extractHtmlMeta(rawHtml, 'og:description');
+    const textExcerpt = decodeXmlEntities(cleanedBody).slice(0, 4500);
+
+    return {
+      url: finalUrl.toString(),
+      title: title.slice(0, 200),
+      metaDescription,
+      textExcerpt,
+      fetchedOk: Boolean(textExcerpt || metaDescription),
+    };
+  } catch (err) {
+    return {
+      url: safeUrl.toString(),
+      title: safeUrl.hostname,
+      metaDescription: '',
+      textExcerpt: '',
+      fetchedOk: false,
+      note: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+

@@ -176,6 +176,7 @@ export function runQualityAndSafetyAudit(
     | 'keyTakeaways'
     | 'sourceReferences'
     | 'sourcePublishedAt'
+    | 'offerMeta'
   >,
   store: AutopilotStoreState,
   minQualityScore = 78

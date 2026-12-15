@@ -1,18 +1,37 @@
 import express from 'express';
 import { isGeminiConfigured } from './aiWriter.ts';
 import { requireOwnerApiAuth } from './authGuard.ts';
+import {
+  buildAndValidatePublicArticleRecord,
+  countAiPublishedInIsoWeek,
+  MAX_AI_WEEKLY_QUOTA,
+  MIN_AI_PUBLISH_QUALITY_SCORE,
+} from './backendValidator.ts';
+import { getArchivedBaselineArticles } from './baselineArchive.ts';
 import { fetchFeedFromSource, validateSafeExternalUrl } from './feedMonitor.ts';
+import { getAdminFirestoreStatus } from './firestoreStore.ts';
+import {
+  computeCategoryCoverageStats,
+  DEFAULT_PUBLISH_HOUR_ET,
+  getIsoWeekKeyEt,
+  getNextScheduledSlotEt,
+  MAX_PUBLIC_ARTICLE_AGE_DAYS,
+} from './freshness.ts';
 import {
   computeUpdatedScheduleAfterSettingsChange,
+  createManualArticle,
+  generateAndStoreOfferArticle,
   generateDraftForSpecificItem,
   isSchedulerRunning,
   publishAutopilotDraft,
   revalidateAndSaveDraftUpdate,
   runAutopilotCycle,
+  syncOfferStatesWithStore,
 } from './scheduler.ts';
 import {
   countPublishedInWindow,
-  getPublishedAutopilotArticles,
+  getAllPublishedOwnerArticles,
+  getFreshPublicArticles,
   loadAutopilotStore,
   saveAutopilotStore,
 } from './store.ts';
@@ -28,35 +47,40 @@ import {
 export function createAutopilotRouter(): express.Router {
   const router = express.Router();
 
-  // Public read-only endpoint returning ONLY published Autopilot articles (no drafts, logs, or secrets)
+  // Public read-only endpoint returning ONLY published articles strictly within the latest 10 days (no ownerId, no drafts)
   router.get('/public/published', (_req, res) => {
-    const published = getPublishedAutopilotArticles().map((d) => ({
-      id: d.id,
-      slug: d.slug,
-      title: d.title,
-      seoTitle: d.seoTitle,
-      seoDescription: d.seoDescription,
-      categorySlug: d.categorySlug,
-      categoryLabel: d.categoryLabel,
-      readTime: d.readTime,
-      authorName: 'FinovaX Editorial Research Team',
-      authorRole: 'Automated Research & Editorial Review Desk',
-      excerpt: d.excerpt,
-      bodyMarkdown: d.bodyMarkdown,
-      keyTakeaways: d.keyTakeaways,
-      faqs: d.faqs,
-      sourceReferences: d.sourceReferences,
-      publishedAt: d.publishedAt,
-      updatedAt: d.updatedAt,
-    }));
+    const store = loadAutopilotStore();
+    const pausedSet = new Set(store.pausedOfferIds || []);
+    const nowMs = Date.now();
+    const published = getFreshPublicArticles(MAX_PUBLIC_ARTICLE_AGE_DAYS, nowMs).map((d) =>
+      buildAndValidatePublicArticleRecord(d, false, nowMs, pausedSet)
+    );
     res.json({ ok: true, articles: published });
   });
 
   // Protect all owner Autopilot routes
   router.use('/autopilot', requireOwnerApiAuth);
 
+  // Owner-only private endpoint for reading the 6 hidden baseline articles
+  router.get('/autopilot/archived-baseline', (_req, res) => {
+    res.json({
+      ok: true,
+      articles: getArchivedBaselineArticles(),
+    });
+  });
+
   router.get('/autopilot/overview', (_req, res) => {
     const store = loadAutopilotStore();
+    const isoWeekKey = getIsoWeekKeyEt();
+    const aiPublishedThisWeek = countAiPublishedInIsoWeek(store.drafts, isoWeekKey);
+    const allPublishedOwner = getAllPublishedOwnerArticles();
+    const freshPublic = getFreshPublicArticles(MAX_PUBLIC_ARTICLE_AGE_DAYS);
+    const adminStatus = getAdminFirestoreStatus();
+    const nextScheduledSlot = getNextScheduledSlotEt(
+      new Date(),
+      store.settings.publishHourEt ?? DEFAULT_PUBLISH_HOUR_ET
+    );
+
     const metrics = {
       sourcesMonitored: store.sources.filter((s) => s.enabled).length,
       totalSources: store.sources.length,
@@ -66,20 +90,35 @@ export function createAutopilotRouter(): express.Router {
       ).length,
       draftsGenerated: store.drafts.length,
       awaitingApproval: store.drafts.filter((d) => d.status === 'Awaiting Approval').length,
-      articlesPublished: store.drafts.filter((d) => d.status === 'Published').length,
+      articlesPublished: allPublishedOwner.length,
+      freshPublicCount: freshPublic.length,
+      expiredHiddenCount: Math.max(0, allPublishedOwner.length - freshPublic.length),
       publishedToday: countPublishedInWindow(store.drafts, 24),
-      publishedThisWeek: countPublishedInWindow(store.drafts, 24 * 7),
+      publishedThisWeek: aiPublishedThisWeek,
       failedJobs:
         store.researchQueue.filter((q) => q.status === 'failed').length +
         store.sources.filter((s) => s.enabled && s.lastStatus === 'error').length,
       lastAutomationRun: store.settings.lastRunAt,
-      nextScheduledRun: store.settings.nextRunAt,
+      nextScheduledRun: store.settings.nextRunAt || nextScheduledSlot.scheduledAtIso,
     };
 
     res.json({
       ok: true,
       aiConfigured: isGeminiConfigured(),
+      adminSdkConfigured: adminStatus.adminSdkConfigured,
       schedulerRunning: isSchedulerRunning(),
+      archivedBaselineCount: getArchivedBaselineArticles().length,
+      pausedOfferIds: store.pausedOfferIds || [],
+      nextScheduledSlot,
+      weeklyAiQuota: {
+        isoWeekKey,
+        aiPublishedCount: Math.max(
+          aiPublishedThisWeek,
+          store.weeklyQuotas?.[isoWeekKey]?.aiPublishedCount ?? 0
+        ),
+        limit: Math.min(MAX_AI_WEEKLY_QUOTA, store.settings.weeklyAiLimit ?? MAX_AI_WEEKLY_QUOTA),
+      },
+      categoryCoverage: computeCategoryCoverageStats(store.drafts),
       metrics,
       settings: store.settings,
       sources: store.sources,
@@ -136,6 +175,86 @@ export function createAutopilotRouter(): express.Router {
       return;
     }
     res.json({ ok: true, draft: result.draft });
+  });
+
+  router.post('/autopilot/offer-articles/generate', async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const categoryLabel = VALID_FINANCIAL_CATEGORIES.includes(
+      body.categoryLabel as FinancialCategoryLabel
+    )
+      ? (body.categoryLabel as FinancialCategoryLabel)
+      : undefined;
+
+    const result = await generateAndStoreOfferArticle({
+      linkedOfferId: typeof body.linkedOfferId === 'string' ? body.linkedOfferId.trim() : null,
+      providerName: typeof body.providerName === 'string' ? body.providerName : '',
+      productName: typeof body.productName === 'string' ? body.productName : '',
+      categoryLabel,
+      companyUrl: typeof body.companyUrl === 'string' ? body.companyUrl : '',
+      offerLandingUrl: typeof body.offerLandingUrl === 'string' ? body.offerLandingUrl : '',
+      affiliateTrackingUrl:
+        typeof body.affiliateTrackingUrl === 'string' ? body.affiliateTrackingUrl : '',
+      offerExpiresAt:
+        typeof body.offerExpiresAt === 'string' && body.offerExpiresAt.trim()
+          ? body.offerExpiresAt.trim()
+          : null,
+      targetAudienceHint:
+        typeof body.targetAudienceHint === 'string' ? body.targetAudienceHint : undefined,
+      notes: typeof body.notes === 'string' ? body.notes : undefined,
+    });
+
+    if (!result.ok) {
+      res.status(result.error.includes('GEMINI_API_KEY') ? 503 : 400).json(result);
+      return;
+    }
+    res.status(201).json({ ok: true, draft: result.draft });
+  });
+
+  router.post('/autopilot/manual-articles', async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const categoryLabel = VALID_FINANCIAL_CATEGORIES.includes(
+      body.categoryLabel as FinancialCategoryLabel
+    )
+      ? (body.categoryLabel as FinancialCategoryLabel)
+      : 'Personal Loans';
+
+    const result = await createManualArticle({
+      title: typeof body.title === 'string' ? body.title : '',
+      slug: typeof body.slug === 'string' ? body.slug : undefined,
+      categoryLabel,
+      excerpt: typeof body.excerpt === 'string' ? body.excerpt : '',
+      bodyMarkdown: typeof body.bodyMarkdown === 'string' ? body.bodyMarkdown : '',
+      seoTitle: typeof body.seoTitle === 'string' ? body.seoTitle : undefined,
+      seoDescription: typeof body.seoDescription === 'string' ? body.seoDescription : undefined,
+      keywords: Array.isArray(body.keywords) ? body.keywords : undefined,
+      keyTakeaways: Array.isArray(body.keyTakeaways) ? body.keyTakeaways : undefined,
+      sourceReferences: Array.isArray(body.sourceReferences) ? body.sourceReferences : undefined,
+      offerMeta: body.offerMeta && typeof body.offerMeta === 'object' ? body.offerMeta : null,
+      publishNow: Boolean(body.publishNow),
+    });
+
+    if (!result.ok) {
+      res.status(result.conflict ? 409 : 400).json(result);
+      return;
+    }
+    res.status(201).json({ ok: true, draft: result.draft });
+  });
+
+  router.post('/autopilot/offer-states/sync', async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const pausedOfferIds = Array.isArray(body.pausedOfferIds)
+      ? body.pausedOfferIds.map((id: unknown) => String(id))
+      : [];
+    const offerExpiresMap =
+      body.offerExpiresMap && typeof body.offerExpiresMap === 'object'
+        ? (body.offerExpiresMap as Record<string, string | null>)
+        : undefined;
+
+    const result = await syncOfferStatesWithStore({
+      pausedOfferIds,
+      offerExpiresMap,
+    });
+    res.json({ ok: true, ...result });
   });
 
   router.post('/autopilot/sources', async (req, res) => {
@@ -278,7 +397,7 @@ export function createAutopilotRouter(): express.Router {
     res.json({ ok: true });
   });
 
-  router.put('/autopilot/drafts/:id', (req, res) => {
+  router.put('/autopilot/drafts/:id', async (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const categoryLabel = VALID_FINANCIAL_CATEGORIES.includes(
       body.categoryLabel as FinancialCategoryLabel
@@ -286,7 +405,7 @@ export function createAutopilotRouter(): express.Router {
       ? (body.categoryLabel as FinancialCategoryLabel)
       : undefined;
 
-    const result = revalidateAndSaveDraftUpdate(req.params.id, {
+    const result = await revalidateAndSaveDraftUpdate(req.params.id, {
       ...(typeof body.title === 'string' ? { title: body.title } : {}),
       ...(typeof body.seoTitle === 'string' ? { seoTitle: body.seoTitle } : {}),
       ...(typeof body.seoDescription === 'string' ? { seoDescription: body.seoDescription } : {}),
@@ -303,38 +422,35 @@ export function createAutopilotRouter(): express.Router {
       ...(body.firestoreSyncedAt !== undefined
         ? { firestoreSyncedAt: body.firestoreSyncedAt }
         : {}),
+      ...(body.offerMeta !== undefined ? { offerMeta: body.offerMeta } : {}),
       ...(body.status && ['Draft', 'Awaiting Approval', 'Approved', 'Rejected'].includes(body.status)
         ? { status: body.status }
         : {}),
     });
 
     if (!result.ok) {
-      res.status(404).json(result);
+      res.status(result.notFound ? 404 : 400).json(result);
       return;
     }
     res.json({ ok: true, draft: result.draft });
   });
 
-  router.post('/autopilot/drafts/:id/publish', (req, res) => {
+  router.post('/autopilot/drafts/:id/publish', async (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const result = publishAutopilotDraft(req.params.id, Boolean(body.ownerOverride));
+    const result = await publishAutopilotDraft(req.params.id, Boolean(body.ownerOverride));
     if (!result.ok) {
-      res.status(400).json(result);
+      res.status(result.conflict ? 409 : 400).json(result);
       return;
     }
     res.json({ ok: true, draft: result.draft });
   });
 
-  router.delete('/autopilot/drafts/:id', (req, res) => {
-    const store = loadAutopilotStore();
-    const before = store.drafts.length;
-    store.drafts = store.drafts.filter((d) => d.id !== req.params.id);
-    if (store.drafts.length === before) {
-      res.status(404).json({ ok: false, error: 'Draft not found.' });
-      return;
-    }
-    saveAutopilotStore(store);
-    res.json({ ok: true });
+  router.delete('/autopilot/drafts/:id', (_req, res) => {
+    res.status(403).json({
+      ok: false,
+      error:
+        'Historical article records are preserved permanently and cannot be deleted from this endpoint. Update status to Rejected or Draft instead.',
+    });
   });
 
   router.put('/autopilot/settings', (req, res) => {
@@ -354,17 +470,24 @@ export function createAutopilotRouter(): express.Router {
       store.settings.intervalMinutes = Math.max(15, Math.min(1440, Math.round(body.intervalMinutes)));
     }
     if (typeof body.dailyPublishLimit === 'number' && Number.isFinite(body.dailyPublishLimit)) {
-      store.settings.dailyPublishLimit = Math.max(1, Math.min(10, Math.round(body.dailyPublishLimit)));
+      store.settings.dailyPublishLimit = Math.max(1, Math.min(3, Math.round(body.dailyPublishLimit)));
     }
     if (typeof body.weeklyPublishLimit === 'number' && Number.isFinite(body.weeklyPublishLimit)) {
-      store.settings.weeklyPublishLimit = Math.max(1, Math.min(35, Math.round(body.weeklyPublishLimit)));
+      const clamped = Math.max(1, Math.min(MAX_AI_WEEKLY_QUOTA, Math.round(body.weeklyPublishLimit)));
+      store.settings.weeklyPublishLimit = clamped;
+      store.settings.weeklyAiLimit = clamped;
+    }
+    if (typeof body.weeklyAiLimit === 'number' && Number.isFinite(body.weeklyAiLimit)) {
+      const clamped = Math.max(1, Math.min(MAX_AI_WEEKLY_QUOTA, Math.round(body.weeklyAiLimit)));
+      store.settings.weeklyAiLimit = clamped;
+      store.settings.weeklyPublishLimit = clamped;
     }
     if (typeof body.preferredPublishHourUtc === 'number' && Number.isFinite(body.preferredPublishHourUtc)) {
       store.settings.preferredPublishHourUtc = Math.max(0, Math.min(23, Math.round(body.preferredPublishHourUtc)));
     }
-    if (typeof body.timezone === 'string' && body.timezone.trim()) {
-      store.settings.timezone = body.timezone.trim().slice(0, 64);
-    }
+    store.settings.timezone = 'America/New_York';
+    store.settings.publicDisplayDays = MAX_PUBLIC_ARTICLE_AGE_DAYS;
+    store.settings.hideBaselineArticles = true;
     if (typeof body.requireApprovalForHighRisk === 'boolean') {
       store.settings.requireApprovalForHighRisk = body.requireApprovalForHighRisk;
     }
@@ -372,10 +495,13 @@ export function createAutopilotRouter(): express.Router {
       store.settings.autoInternalLinking = body.autoInternalLinking;
     }
     if (typeof body.minQualityScore === 'number' && Number.isFinite(body.minQualityScore)) {
-      store.settings.minQualityScore = Math.max(50, Math.min(95, Math.round(body.minQualityScore)));
+      store.settings.minQualityScore = Math.max(
+        MIN_AI_PUBLISH_QUALITY_SCORE,
+        Math.min(95, Math.round(body.minQualityScore))
+      );
     }
     if (typeof body.maxDraftsPerRun === 'number' && Number.isFinite(body.maxDraftsPerRun)) {
-      store.settings.maxDraftsPerRun = Math.max(1, Math.min(5, Math.round(body.maxDraftsPerRun)));
+      store.settings.maxDraftsPerRun = Math.max(1, Math.min(3, Math.round(body.maxDraftsPerRun)));
     }
 
     computeUpdatedScheduleAfterSettingsChange(store);

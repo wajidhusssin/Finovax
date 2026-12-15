@@ -1,6 +1,6 @@
-import { getArticleBySlug } from '../data/blog';
 import { getCategoryBySlug } from '../data/categories';
 import { BlogArticle, PageSlug, ProductCategorySlug } from '../types';
+import { isArticleFreshForPublicDisplay } from './articleFreshness';
 import { getArticleSlugFromPage, getPathForPage, isAdminPage, PRODUCT_SLUGS } from './router';
 
 interface SeoConfig {
@@ -164,58 +164,72 @@ export function getSeoForPage(
 
   const articleSlug = getArticleSlugFromPage(page);
   if (articleSlug) {
-    const article =
-      getArticleBySlug(articleSlug) ?? extraArticles.find((a) => a.slug === articleSlug);
-    if (article) {
-      const graph: Record<string, unknown>[] = [
-        buildOrganizationSchema(origin),
-        buildWebSiteSchema(origin),
-        {
-          '@type': 'Article',
-          headline: article.title,
-          description: article.seoDescription,
-          inLanguage: 'en-US',
-          author: {
-            '@type': 'Organization',
-            name: article.authorName,
-          },
-          publisher: { '@id': `${origin}/#organization` },
-          mainEntityOfPage: canonicalUrl,
-          ...(article.imagePath ? { image: `${origin}${article.imagePath}` } : {}),
-        },
-        buildBreadcrumbSchema([
-          { name: 'Home', item: `${origin}/` },
-          { name: 'Financial Guides', item: `${origin}/blog` },
-          { name: article.title, item: canonicalUrl },
-        ]),
-      ];
-
-      if (article.faqs.length > 0) {
-        graph.push({
-          '@type': 'FAQPage',
-          mainEntity: article.faqs.map((faq) => ({
-            '@type': 'Question',
-            name: faq.question,
-            acceptedAnswer: {
-              '@type': 'Answer',
-              text: faq.answer,
-            },
-          })),
-        });
-      }
-
+    const article = extraArticles.find(
+      (a) => a.slug === articleSlug && isArticleFreshForPublicDisplay(a.publishedAt)
+    );
+    if (!article) {
+      const meta = STATIC_SEO['not-found'];
       return {
-        title: article.seoTitle,
-        description: article.seoDescription,
-        robots: 'index, follow',
+        title: meta.title,
+        description: meta.description,
+        robots: 'noindex, follow',
         canonicalUrl,
-        ogType: 'article',
+        ogType: 'website',
         jsonLd: {
           '@context': 'https://schema.org',
-          '@graph': graph,
+          '@graph': [buildOrganizationSchema(origin), buildWebSiteSchema(origin)],
         },
       };
     }
+
+    const graph: Record<string, unknown>[] = [
+      buildOrganizationSchema(origin),
+      buildWebSiteSchema(origin),
+      {
+        '@type': 'Article',
+        headline: article.title,
+        description: article.seoDescription,
+        inLanguage: 'en-US',
+        author: {
+          '@type': 'Organization',
+          name: article.authorName,
+        },
+        publisher: { '@id': `${origin}/#organization` },
+        mainEntityOfPage: canonicalUrl,
+        ...(article.imagePath ? { image: `${origin}${article.imagePath}` } : {}),
+      },
+      buildBreadcrumbSchema([
+        { name: 'Home', item: `${origin}/` },
+        { name: 'Financial Guides', item: `${origin}/blog` },
+        { name: article.title, item: canonicalUrl },
+      ]),
+    ];
+
+    if (article.faqs.length > 0) {
+      graph.push({
+        '@type': 'FAQPage',
+        mainEntity: article.faqs.map((faq) => ({
+          '@type': 'Question',
+          name: faq.question,
+          acceptedAnswer: {
+            '@type': 'Answer',
+            text: faq.answer,
+          },
+        })),
+      });
+    }
+
+    return {
+      title: article.seoTitle,
+      description: article.seoDescription,
+      robots: 'index, follow',
+      canonicalUrl,
+      ogType: 'article',
+      jsonLd: {
+        '@context': 'https://schema.org',
+        '@graph': graph,
+      },
+    };
   }
 
   if (PRODUCT_SLUGS.includes(page as ProductCategorySlug)) {

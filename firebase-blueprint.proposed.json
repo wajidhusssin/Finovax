@@ -1,0 +1,248 @@
+{
+  "entities": {
+    "ContentArticle": {
+      "title": "ContentArticle",
+      "description": "Private owner-managed AI, affiliate-offer, or manual educational article record (never deleted automatically).",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sourceType": { "type": "string", "enum": ["ai", "manual"] },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "title": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "seoTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "seoDescription": { "type": "string", "minLength": 1, "maxLength": 320 },
+        "keywords": { "type": "array", "items": { "type": "string" } },
+        "categoryLabel": {
+          "type": "string",
+          "enum": [
+            "Personal Loans",
+            "Credit Cards",
+            "Business Loans",
+            "Mortgages",
+            "Auto Loans",
+            "Insurance",
+            "Credit Building",
+            "Banking and Savings"
+          ]
+        },
+        "categorySlug": {
+          "type": "string",
+          "enum": [
+            "personal-loans",
+            "credit-cards",
+            "business-loans",
+            "mortgages",
+            "auto-loans",
+            "insurance",
+            "credit-building",
+            "banking-savings"
+          ]
+        },
+        "readTime": { "type": "string" },
+        "excerpt": { "type": "string", "maxLength": 1200 },
+        "bodyMarkdown": { "type": "string", "maxLength": 40000 },
+        "keyTakeaways": { "type": "array", "items": { "type": "string" } },
+        "faqs": { "type": "array" },
+        "sourceReferences": { "type": "array" },
+        "internalLinks": { "type": "array" },
+        "offerMeta": { "type": ["object", "null"] },
+        "qualityScore": { "type": "integer" },
+        "qualityCheck": { "type": "object" },
+        "status": {
+          "type": "string",
+          "enum": ["Draft", "Awaiting Approval", "Approved", "Scheduled", "Published", "Rejected"]
+        },
+        "scheduleSlotKey": { "type": ["string", "null"] },
+        "scheduledFor": { "type": ["string", "null"], "format": "date-time" },
+        "publishedAt": { "type": ["string", "null"], "format": "date-time" },
+        "expiresAt": { "type": ["string", "null"], "format": "date-time" },
+        "researchItemId": { "type": ["string", "null"] },
+        "sourceUrlHash": { "type": ["string", "null"] },
+        "autoPublished": { "type": "boolean" },
+        "failureNote": { "type": ["string", "null"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "sourceType",
+        "slug",
+        "title",
+        "seoTitle",
+        "seoDescription",
+        "keywords",
+        "categoryLabel",
+        "categorySlug",
+        "readTime",
+        "excerpt",
+        "bodyMarkdown",
+        "keyTakeaways",
+        "faqs",
+        "sourceReferences",
+        "internalLinks",
+        "qualityScore",
+        "qualityCheck",
+        "status",
+        "autoPublished",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PublicArticle": {
+      "title": "PublicArticle",
+      "description": "Publicly readable mirror strictly scoped to Published articles within the 10-day display window (NO ownerId).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "sourceType": { "type": "string", "enum": ["ai", "manual"] },
+        "slug": { "type": "string" },
+        "title": { "type": "string" },
+        "seoTitle": { "type": "string" },
+        "seoDescription": { "type": "string" },
+        "categoryLabel": { "type": "string" },
+        "categorySlug": { "type": "string" },
+        "readTime": { "type": "string" },
+        "authorName": { "type": "string" },
+        "authorRole": { "type": "string" },
+        "excerpt": { "type": "string" },
+        "bodyMarkdown": { "type": "string" },
+        "keyTakeaways": { "type": "array", "items": { "type": "string" } },
+        "faqs": { "type": "array" },
+        "sourceReferences": { "type": "array" },
+        "offerMeta": { "type": ["object", "null"] },
+        "status": { "type": "string", "enum": ["Published", "Expired"] },
+        "publishedAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "sourceType",
+        "slug",
+        "title",
+        "seoTitle",
+        "seoDescription",
+        "categoryLabel",
+        "categorySlug",
+        "readTime",
+        "authorName",
+        "authorRole",
+        "excerpt",
+        "bodyMarkdown",
+        "keyTakeaways",
+        "faqs",
+        "sourceReferences",
+        "status",
+        "publishedAt",
+        "expiresAt",
+        "updatedAt"
+      ]
+    },
+    "AiResearchQueueItem": {
+      "title": "AiResearchQueueItem",
+      "description": "Discovered official U.S. regulatory/educational topic candidate. Deletion permanently disabled (allow delete: if false) to preserve duplicate URL screening and audit trails.",
+      "type": "object",
+      "required": [
+        "ownerId",
+        "sourceId",
+        "sourceName",
+        "sourceOrg",
+        "sourceUrl",
+        "publishedAt",
+        "headline",
+        "summarySnippet",
+        "suggestedCategory",
+        "status",
+        "similarityScore",
+        "discoveredAt"
+      ]
+    },
+    "AiContentSource": {
+      "title": "AiContentSource",
+      "description": "Monitored U.S. government/official RSS or JSON API source configuration.",
+      "type": "object",
+      "required": [
+        "ownerId",
+        "name",
+        "organization",
+        "url",
+        "type",
+        "enabled",
+        "defaultCategory",
+        "trustTier",
+        "respectRobotsTxt",
+        "updatedAt"
+      ]
+    },
+    "AiContentSettings": {
+      "title": "AiContentSettings",
+      "description": "Schedule (Mon/Wed/Fri 9 AM ET), 85/100 quality gate, 3 AI/week limit, and 10-day public window config.",
+      "type": "object",
+      "required": [
+        "ownerId",
+        "automationEnabled",
+        "mode",
+        "weeklyAiLimit",
+        "scheduleDays",
+        "publishHourEt",
+        "timezone",
+        "minQualityScore",
+        "publicDisplayDays",
+        "hideBaselineArticles",
+        "updatedAt"
+      ]
+    },
+    "AiActivityLog": {
+      "title": "AiActivityLog",
+      "description": "Append-only operational execution log for Content Center runs.",
+      "type": "object",
+      "required": ["ownerId", "startedAt", "finishedAt", "trigger", "status", "message", "errors"]
+    },
+    "AiSchedulerLock": {
+      "title": "AiSchedulerLock",
+      "description": "Transactional lease preventing duplicate slot generation for Mon/Wed/Fri 9 AM ET.",
+      "type": "object",
+      "required": ["ownerId", "slotKey", "leaseId", "status", "outcome", "attemptCount", "leaseExpiresAt", "updatedAt"]
+    },
+    "AiWeeklyQuota": {
+      "title": "AiWeeklyQuota",
+      "description": "ISO-week counter capping AI-published articles at 3/week (manual articles excluded).",
+      "type": "object",
+      "required": ["ownerId", "isoWeekKey", "aiPublishedCount", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/contentArticles/{articleId}": {
+      "schema": { "$ref": "#/entities/ContentArticle" },
+      "description": "Private owner-managed article records (AI, Affiliate Offer, and Manual). Never deleted automatically."
+    },
+    "/publicArticles/{articleId}": {
+      "schema": { "$ref": "#/entities/PublicArticle" },
+      "description": "Public 10-day freshness mirror without ownerId. Deletion disabled."
+    },
+    "/aiResearchQueue/{itemId}": {
+      "schema": { "$ref": "#/entities/AiResearchQueueItem" },
+      "description": "Queued official financial topics for research. Deletion disabled (allow delete: if false)."
+    },
+    "/aiContentSources/{sourceId}": {
+      "schema": { "$ref": "#/entities/AiContentSource" },
+      "description": "Enabled U.S. official feed sources."
+    },
+    "/aiContentSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/AiContentSettings" },
+      "description": "Autopilot schedule, quality, and 10-day display configuration. Deletion disabled."
+    },
+    "/aiActivityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AiActivityLog" },
+      "description": "Append-only automation run history."
+    },
+    "/aiSchedulerLocks/{slotKey}": {
+      "schema": { "$ref": "#/entities/AiSchedulerLock" },
+      "description": "Atomic schedule slot execution leases."
+    },
+    "/aiWeeklyQuotas/{weekKey}": {
+      "schema": { "$ref": "#/entities/AiWeeklyQuota" },
+      "description": "Weekly AI publishing quota counters."
+    }
+  }
+}

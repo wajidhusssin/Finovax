@@ -11,7 +11,6 @@ import {
   MousePointerClick,
   Target,
 } from 'lucide-react';
-import { BLOG_ARTICLES } from '../../data/blog';
 import { DEMO_OVERVIEW_METRICS, DEMO_WEEKLY_PERFORMANCE } from '../../data/dashboardDemo';
 import { DatabaseRuntimeStatus } from '../../services/database/databaseService';
 import {
@@ -24,6 +23,8 @@ import { CategoryOffersChart, DemoPerformanceChart } from './DashboardCharts';
 interface DashboardOverviewProps {
   offers: ManagedOffer[];
   localDrafts: ManagedArticleItem[];
+  freshPublicCount?: number;
+  archivedBaselineCount?: number;
   dbStatus: DatabaseRuntimeStatus;
   onSelectSection: (section: DashboardSectionId) => void;
 }
@@ -31,16 +32,17 @@ interface DashboardOverviewProps {
 export function DashboardOverview({
   offers,
   localDrafts,
+  freshPublicCount = 0,
+  archivedBaselineCount = 6,
   dbStatus,
   onSelectSection,
 }: DashboardOverviewProps) {
   const totalOffers = offers.length;
   const activeOffers = offers.filter((o) => o.status === 'Active').length;
 
-  const publishedPublicCount = BLOG_ARTICLES.length;
   const localPublishedCount = localDrafts.filter((d) => d.status === 'Published').length;
-  const totalArticles = publishedPublicCount + localDrafts.length;
-  const publishedArticles = publishedPublicCount + localPublishedCount;
+  const totalArticles = archivedBaselineCount + localDrafts.length;
+  const publishedArticles = freshPublicCount > 0 ? freshPublicCount : localPublishedCount;
 
   const offerBadge = dbStatus.canPersistToCloud ? 'Firestore Live' : 'Demo Local';
   const offerNote = dbStatus.canPersistToCloud
@@ -67,16 +69,16 @@ export function DashboardOverview({
     {
       label: 'Total Articles',
       value: String(totalArticles),
-      note: `${localDrafts.length} workspace drafts`,
-      badge: 'Site + Drafts',
+      note: `${localDrafts.length} drafts · ${archivedBaselineCount} private baseline`,
+      badge: 'Archive + Drafts',
       isDemo: false,
       icon: FileText,
     },
     {
       label: 'Published Articles',
       value: String(publishedArticles),
-      note: 'Visible on public Blog',
-      badge: 'Site + Drafts',
+      note: 'Visible on public Blog (10-day policy)',
+      badge: '10-Day Live',
       isDemo: false,
       icon: BookOpen,
     },

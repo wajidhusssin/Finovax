@@ -1,4 +1,4 @@
-import { ProductCategory, ProductCategorySlug } from '../types';
+import type { ProductCategory, ProductCategorySlug } from '../types/index.ts';
 
 export const PRODUCT_CATEGORIES: ProductCategory[] = [
   {

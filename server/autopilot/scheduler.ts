@@ -1,25 +1,79 @@
 import { generateArticleFromResearchItem, isGeminiConfigured } from './aiWriter.ts';
+import {
+  assertWeeklyAiQuotaAvailable,
+  AUTHORIZED_OWNER_UID,
+  countAiPublishedInIsoWeek,
+  MIN_AI_PUBLISH_QUALITY_SCORE,
+  sanitizeAndValidateOfferMeta,
+  validateContentArticleForWrite,
+} from './backendValidator.ts';
+import { getArchivedBaselineSlugSet } from './baselineArchive.ts';
 import { fetchFeedFromSource } from './feedMonitor.ts';
-import { findClosestDuplicate, runQualityAndSafetyAudit } from './qualityGate.ts';
+import {
+  acquireSlotLeaseTx,
+  FIRESTORE_AI_COLLECTIONS,
+  getAdminFirestore,
+  publishArticleAtomicallyTx,
+  updatePublishedArticleAtomicallyTx,
+} from './firestoreStore.ts';
+import {
+  computeExpiresAtIso,
+  DEFAULT_CATCH_UP_HOURS,
+  DEFAULT_PUBLISH_HOUR_ET,
+  getIsoWeekKeyEt,
+  getNextScheduledSlotEt,
+  getScheduledSlotKeyEt,
+  isWithinScheduledCatchUpWindowEt,
+  selectNextTargetCategory,
+} from './freshness.ts';
+import {
+  buildAffiliateOfferArticleDraft,
+  type OfferArticleBuilderInput,
+} from './offerArticleBuilder.ts';
+import {
+  buildInternalLinkSuggestions,
+  findClosestDuplicate,
+  runQualityAndSafetyAudit,
+} from './qualityGate.ts';
 import {
   appendExecutionLog,
   countPublishedInWindow,
+  EXISTING_PUBLIC_ARTICLES_SEED,
   loadAutopilotStore,
   saveAutopilotStore,
 } from './store.ts';
-import type {
-  AutopilotArticleDraft,
-  AutopilotExecutionLog,
-  AutopilotStoreState,
-  ResearchQueueItem,
+import {
+  type ArticleOfferMeta,
+  type AutopilotArticleDraft,
+  type AutopilotExecutionLog,
+  type AutopilotStoreState,
+  CATEGORY_LABEL_TO_SLUG,
+  type FinancialCategoryLabel,
+  type ResearchQueueItem,
+  type SourceReference,
+  VALID_FINANCIAL_CATEGORIES,
 } from './types.ts';
 
 let activeRunPromise: Promise<AutopilotExecutionLog> | null = null;
 let schedulerTimer: NodeJS.Timeout | null = null;
 
-function computeNextRunIso(intervalMinutes: number): string {
-  const safeMins = Math.max(15, Math.min(1440, intervalMinutes || 360));
-  return new Date(Date.now() + safeMins * 60 * 1000).toISOString();
+function computeNextScheduleIso(store: AutopilotStoreState): string {
+  const publishHourEt = store.settings.publishHourEt ?? DEFAULT_PUBLISH_HOUR_ET;
+  return getNextScheduledSlotEt(new Date(), publishHourEt).scheduledAtIso;
+}
+
+function buildPausedOfferSet(store: AutopilotStoreState): Set<string> {
+  return new Set((store.pausedOfferIds || []).map((id) => String(id).trim()).filter(Boolean));
+}
+
+function buildManualSlug(rawSlug: string | undefined, title: string): string {
+  const base = (rawSlug || title)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 120)
+    .replace(/-+$/g, '');
+  return base || `finovax-guide-${Date.now()}`;
 }
 
 export function isSchedulerRunning(): boolean {
@@ -30,6 +84,8 @@ export async function runAutopilotCycle(options: {
   trigger: 'manual' | 'scheduled' | 'item-action';
   discoverOnly?: boolean;
   maxDraftsOverride?: number;
+  targetCategory?: FinancialCategoryLabel;
+  scheduleSlotKey?: string | null;
 }): Promise<AutopilotExecutionLog> {
   if (activeRunPromise) {
     return {
@@ -64,6 +120,11 @@ export async function runAutopilotCycle(options: {
     let duplicatesSkipped = 0;
     let failedJobsCount = 0;
     const errors: string[] = [];
+
+    const resolvedTargetCategory =
+      options.targetCategory && VALID_FINANCIAL_CATEGORIES.includes(options.targetCategory)
+        ? options.targetCategory
+        : selectNextTargetCategory(store.drafts, store.settings.categoryRotationIndex ?? 0);
 
     try {
       const enabledSources = store.sources.filter((s) => s.enabled);
@@ -122,19 +183,23 @@ export async function runAutopilotCycle(options: {
         }
       }
 
-      // Trim queue responsibly to most recent 150 items
       store.researchQueue = store.researchQueue.slice(0, 150);
 
-      // Step 2: Research & Generate drafts if not discover-only
+      // Step 2: Research & Generate drafts prioritized by 8-category rotator
       if (!options.discoverOnly) {
         const targetCount = Math.max(
           0,
           Math.min(5, options.maxDraftsOverride ?? store.settings.maxDraftsPerRun)
         );
 
-        const queuedCandidates = store.researchQueue
-          .filter((q) => q.status === 'queued')
-          .slice(0, targetCount);
+        const allQueued = store.researchQueue.filter((q) => q.status === 'queued');
+        const matchingCategory = allQueued.filter(
+          (q) => q.suggestedCategory === resolvedTargetCategory
+        );
+        const remainingQueued = allQueued.filter(
+          (q) => q.suggestedCategory !== resolvedTargetCategory
+        );
+        const queuedCandidates = [...matchingCategory, ...remainingQueued].slice(0, targetCount);
 
         if (queuedCandidates.length > 0 && !isGeminiConfigured()) {
           failedJobsCount += queuedCandidates.length;
@@ -142,7 +207,8 @@ export async function runAutopilotCycle(options: {
             'GEMINI_API_KEY is not configured. Discovered feed topics were queued, but AI article research and drafting could not run.'
           );
         } else if (queuedCandidates.length > 0) {
-          for (const candidate of queuedCandidates) {
+          for (let i = 0; i < queuedCandidates.length; i++) {
+            const candidate = queuedCandidates[i];
             articlesResearched += 1;
             candidate.status = 'researching';
             candidate.error = null;
@@ -155,14 +221,35 @@ export async function runAutopilotCycle(options: {
                   other.status !== 'failed'
               );
               const draft = await generateArticleFromResearchItem(candidate, related, store);
-              applyPublishingPolicyToDraft(draft, store);
+              if (options.scheduleSlotKey && i === 0) {
+                draft.scheduleSlotKey = options.scheduleSlotKey;
+              }
+              await applyPublishingPolicyToDraft(draft, store);
 
               store.drafts.unshift(draft);
               candidate.status = 'drafted';
               candidate.draftId = draft.id;
               draftsGenerated += 1;
+              store.settings.categoryRotationIndex =
+                ((store.settings.categoryRotationIndex ?? 0) + 1) % VALID_FINANCIAL_CATEGORIES.length;
+
               if (draft.status === 'Published' && draft.autoPublished) {
                 autoPublishedCount += 1;
+              }
+
+              if (options.scheduleSlotKey && i === 0) {
+                if (!store.schedulerLocks) store.schedulerLocks = {};
+                store.schedulerLocks[options.scheduleSlotKey] = {
+                  ownerId: AUTHORIZED_OWNER_UID,
+                  slotKey: options.scheduleSlotKey,
+                  leaseId: `local-${Date.now()}`,
+                  status: 'completed',
+                  outcome: draft.status === 'Published' ? 'published' : 'awaiting-approval',
+                  articleId: draft.id,
+                  attemptCount: 1,
+                  leaseExpiresAt: new Date(Date.now() + 90_000).toISOString(),
+                  updatedAt: new Date().toISOString(),
+                };
               }
             } catch (err) {
               const msg = err instanceof Error ? err.message : String(err);
@@ -179,19 +266,20 @@ export async function runAutopilotCycle(options: {
       const status: AutopilotExecutionLog['status'] =
         errors.length === 0
           ? 'success'
-          : sourcesChecked > 0 && (topicsDiscovered > 0 || draftsGenerated > 0 || errors.length < enabledSources.length)
-          ? 'partial'
-          : 'failed';
+          : sourcesChecked > 0 &&
+              (topicsDiscovered > 0 || draftsGenerated > 0 || errors.length < enabledSources.length)
+            ? 'partial'
+            : 'failed';
 
       const summaryMessage = options.discoverOnly
         ? `Monitored ${sourcesChecked} source(s): discovered ${topicsDiscovered} new topic(s), skipped ${duplicatesSkipped} duplicate(s)${failedJobsCount ? `, ${failedJobsCount} error(s)` : ''}.`
-        : `Checked ${sourcesChecked} source(s), queued ${topicsDiscovered} topic(s), generated ${draftsGenerated} draft(s), auto-published ${autoPublishedCount}${failedJobsCount ? `, ${failedJobsCount} failed job(s)` : ''}.`;
+        : `Checked ${sourcesChecked} source(s) (Target: ${resolvedTargetCategory}), queued ${topicsDiscovered} topic(s), generated ${draftsGenerated} draft(s), auto-published ${autoPublishedCount}${failedJobsCount ? `, ${failedJobsCount} failed job(s)` : ''}.`;
 
       store.settings.lastRunAt = finishedAt;
       store.settings.lastRunStatus = status;
       store.settings.lastRunMessage = summaryMessage;
       if (store.settings.automationEnabled) {
-        store.settings.nextRunAt = computeNextRunIso(store.settings.intervalMinutes);
+        store.settings.nextRunAt = computeNextScheduleIso(store);
       }
 
       const logEntry: AutopilotExecutionLog = {
@@ -246,10 +334,24 @@ export async function runAutopilotCycle(options: {
   return activeRunPromise;
 }
 
-export function applyPublishingPolicyToDraft(
+function recordAiQuotaIncrement(store: AutopilotStoreState, isoWeekKey: string): void {
+  if (!store.weeklyQuotas) {
+    store.weeklyQuotas = {};
+  }
+  const current = store.weeklyQuotas[isoWeekKey]?.aiPublishedCount ?? 0;
+  const fromDrafts = countAiPublishedInIsoWeek(store.drafts, isoWeekKey);
+  store.weeklyQuotas[isoWeekKey] = {
+    ownerId: AUTHORIZED_OWNER_UID,
+    isoWeekKey,
+    aiPublishedCount: Math.max(current, fromDrafts),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export async function applyPublishingPolicyToDraft(
   draft: AutopilotArticleDraft,
   store: AutopilotStoreState
-): void {
+): Promise<void> {
   const mode = store.settings.mode;
   if (mode === 'Manual') {
     draft.status = 'Draft';
@@ -263,31 +365,79 @@ export function applyPublishingPolicyToDraft(
     return;
   }
 
-  // Controlled Auto-Publish mode: strict gates + daily/weekly limits
+  // Controlled Auto-Publish mode: strict >= 85 quality gate + max 3 AI/week + daily cap
+  const isoWeekKey = getIsoWeekKeyEt();
+  const weeklyLimit = Math.min(
+    3,
+    Math.max(1, store.settings.weeklyAiLimit ?? store.settings.weeklyPublishLimit ?? 3)
+  );
   const publishedToday = countPublishedInWindow(store.drafts, 24);
-  const publishedThisWeek = countPublishedInWindow(store.drafts, 24 * 7);
+  const aiPublishedThisWeek = Math.max(
+    countAiPublishedInIsoWeek(store.drafts, isoWeekKey),
+    store.weeklyQuotas?.[isoWeekKey]?.aiPublishedCount ?? 0
+  );
   const underDailyCap = publishedToday < Math.max(1, store.settings.dailyPublishLimit);
-  const underWeeklyCap = publishedThisWeek < Math.max(1, store.settings.weeklyPublishLimit);
+  const underWeeklyAiCap = aiPublishedThisWeek < weeklyLimit;
+  const meetsQualityFloor = (draft.qualityCheck?.overallScore ?? 0) >= MIN_AI_PUBLISH_QUALITY_SCORE;
 
   const highRiskHeld =
     store.settings.requireApprovalForHighRisk && draft.qualityCheck.riskLevel === 'high';
 
   if (
+    meetsQualityFloor &&
     draft.qualityCheck.passed &&
     !draft.qualityCheck.requiresOwnerApproval &&
     !highRiskHeld &&
     underDailyCap &&
-    underWeeklyCap
+    underWeeklyAiCap
   ) {
-    draft.status = 'Published';
-    draft.publishedAt = new Date().toISOString();
-    draft.autoPublished = true;
-    draft.failureNote = null;
+    const nowIso = new Date().toISOString();
+    const candidate: AutopilotArticleDraft = {
+      ...draft,
+      sourceType: draft.sourceType === 'manual' ? 'manual' : 'ai',
+      status: 'Published',
+      publishedAt: nowIso,
+      expiresAt: computeExpiresAtIso(nowIso),
+      updatedAt: nowIso,
+      autoPublished: true,
+      failureNote: null,
+    };
+
+    try {
+      const validated = validateContentArticleForWrite(candidate, {
+        existingDrafts: store.drafts,
+        knownBaselineSlugs: getArchivedBaselineSlugSet(),
+        previousDraft: draft,
+        pausedOfferIds: buildPausedOfferSet(store),
+      });
+
+      const adminDb = getAdminFirestore();
+      if (adminDb) {
+        const committed = await publishArticleAtomicallyTx(adminDb, {
+          draft: validated,
+          existingDrafts: store.drafts,
+          knownBaselineSlugs: getArchivedBaselineSlugSet(),
+          weeklyLimit,
+        });
+        Object.assign(draft, committed);
+      } else {
+        Object.assign(draft, validated);
+      }
+      recordAiQuotaIncrement(store, isoWeekKey);
+    } catch (err) {
+      draft.status = 'Awaiting Approval';
+      draft.publishedAt = null;
+      draft.expiresAt = null;
+      draft.autoPublished = false;
+      draft.failureNote = err instanceof Error ? err.message : 'Held for owner review.';
+    }
   } else {
     draft.status = 'Awaiting Approval';
     draft.autoPublished = false;
-    if (!underDailyCap || !underWeeklyCap) {
-      draft.failureNote = 'Held in approval queue because daily or weekly publishing limit was reached.';
+    if (!underDailyCap || !underWeeklyAiCap) {
+      draft.failureNote = `Held in approval queue because weekly AI quota (${aiPublishedThisWeek}/${weeklyLimit}) or daily cap was reached.`;
+    } else if (!meetsQualityFloor) {
+      draft.failureNote = `Held for owner review because quality score (${draft.qualityCheck.overallScore}/100) is below ${MIN_AI_PUBLISH_QUALITY_SCORE}/100.`;
     } else if (highRiskHeld || draft.qualityCheck.requiresOwnerApproval) {
       draft.failureNote = 'Held for owner approval by the financial safety & accuracy gate.';
     }
@@ -331,7 +481,7 @@ export async function generateDraftForSpecificItem(
         other.status !== 'failed'
     );
     const draft = await generateArticleFromResearchItem(item, related, store);
-    applyPublishingPolicyToDraft(draft, store);
+    await applyPublishingPolicyToDraft(draft, store);
 
     store.drafts.unshift(draft);
     item.status = 'drafted';
@@ -381,96 +531,589 @@ export async function generateDraftForSpecificItem(
   }
 }
 
-export function revalidateAndSaveDraftUpdate(
+export async function generateAndStoreOfferArticle(
+  input: OfferArticleBuilderInput
+): Promise<{ ok: true; draft: AutopilotArticleDraft } | { ok: false; error: string }> {
+  if (!isGeminiConfigured()) {
+    return {
+      ok: false,
+      error:
+        'GEMINI_API_KEY is not configured in the server environment. Configure GEMINI_API_KEY to use the Affiliate Offer Article Builder.',
+    };
+  }
+
+  const startedAt = new Date().toISOString();
+  const store = loadAutopilotStore();
+
+  try {
+    const draft = await buildAffiliateOfferArticleDraft(input, store);
+    const validated = validateContentArticleForWrite(draft, {
+      existingDrafts: store.drafts,
+      knownBaselineSlugs: getArchivedBaselineSlugSet(),
+      pausedOfferIds: buildPausedOfferSet(store),
+    });
+
+    store.drafts.unshift(validated);
+    appendExecutionLog(store, {
+      id: `log-${Date.now()}`,
+      startedAt,
+      finishedAt: new Date().toISOString(),
+      trigger: 'offer-builder',
+      status: 'success',
+      sourcesChecked: 2,
+      topicsDiscovered: 1,
+      articlesResearched: 1,
+      draftsGenerated: 1,
+      autoPublishedCount: 0,
+      duplicatesSkipped: 0,
+      failedJobsCount: 0,
+      message: `Affiliate Offer Article "${validated.title}" created for ${input.providerName} (Quality ${validated.qualityCheck.overallScore}/100 · Status: Awaiting Approval).`,
+      errors: [],
+    });
+    saveAutopilotStore(store);
+    return { ok: true, draft: validated };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    appendExecutionLog(store, {
+      id: `log-${Date.now()}`,
+      startedAt,
+      finishedAt: new Date().toISOString(),
+      trigger: 'offer-builder',
+      status: 'failed',
+      sourcesChecked: 0,
+      topicsDiscovered: 0,
+      articlesResearched: 1,
+      draftsGenerated: 0,
+      autoPublishedCount: 0,
+      duplicatesSkipped: 0,
+      failedJobsCount: 1,
+      message: `Affiliate Offer Builder failed for ${input.providerName}: ${msg}`,
+      errors: [msg],
+    });
+    saveAutopilotStore(store);
+    return { ok: false, error: msg };
+  }
+}
+
+export interface ManualArticleCreateInput {
+  title: string;
+  slug?: string;
+  categoryLabel: FinancialCategoryLabel;
+  excerpt: string;
+  bodyMarkdown: string;
+  seoTitle?: string;
+  seoDescription?: string;
+  keywords?: string[];
+  keyTakeaways?: string[];
+  sourceReferences?: SourceReference[];
+  offerMeta?: ArticleOfferMeta | null;
+  publishNow?: boolean;
+}
+
+export async function createManualArticle(
+  input: ManualArticleCreateInput
+): Promise<
+  { ok: true; draft: AutopilotArticleDraft } | { ok: false; error: string; conflict?: boolean }
+> {
+  const store = loadAutopilotStore();
+  const title = String(input.title || '').trim();
+  const excerpt = String(input.excerpt || '').trim();
+  const bodyMarkdown = String(input.bodyMarkdown || '').trim();
+
+  if (title.length < 5 || title.length > 200) {
+    return { ok: false, error: 'Manual article title must be between 5 and 200 characters.' };
+  }
+  if (!VALID_FINANCIAL_CATEGORIES.includes(input.categoryLabel)) {
+    return { ok: false, error: 'Please select a valid FinovaX financial category.' };
+  }
+  if (excerpt.length < 20 || excerpt.length > 1200) {
+    return { ok: false, error: 'Article summary/excerpt must be between 20 and 1,200 characters.' };
+  }
+  if (bodyMarkdown.length < 100 || bodyMarkdown.length > 40000) {
+    return { ok: false, error: 'Article body must be between 100 and 40,000 characters.' };
+  }
+
+  const nowIso = new Date().toISOString();
+  const publishNow = Boolean(input.publishNow);
+  const categorySlug = CATEGORY_LABEL_TO_SLUG[input.categoryLabel];
+  const slug = buildManualSlug(input.slug, title);
+  const wordCount = bodyMarkdown.split(/\s+/).filter(Boolean).length;
+  const readTime = `${Math.max(2, Math.round(wordCount / 200))} min read`;
+  const id = `manual-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+  const pausedSet = buildPausedOfferSet(store);
+  let normalizedOfferMeta: ArticleOfferMeta | null = null;
+  if (input.offerMeta) {
+    try {
+      normalizedOfferMeta = sanitizeAndValidateOfferMeta(
+        input.offerMeta,
+        Date.now(),
+        publishNow,
+        pausedSet
+      );
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Invalid affiliate offer metadata.',
+      };
+    }
+  }
+
+  const draftCandidate: AutopilotArticleDraft = {
+    id,
+    sourceType: 'manual',
+    researchItemId: null,
+    firestoreArticleId: null,
+    slug,
+    title,
+    seoTitle: (input.seoTitle || `${title} | FinovaX`).trim().slice(0, 160),
+    seoDescription: (input.seoDescription || excerpt).trim().slice(0, 320),
+    keywords: Array.isArray(input.keywords)
+      ? input.keywords.map((k) => String(k).trim()).filter(Boolean).slice(0, 10)
+      : [input.categoryLabel, 'US Personal Finance'],
+    categoryLabel: input.categoryLabel,
+    categorySlug,
+    readTime,
+    excerpt,
+    bodyMarkdown,
+    keyTakeaways: Array.isArray(input.keyTakeaways)
+      ? input.keyTakeaways.map((k) => String(k).trim()).filter(Boolean).slice(0, 6)
+      : [],
+    faqs: [],
+    sourceReferences: Array.isArray(input.sourceReferences)
+      ? input.sourceReferences.slice(0, 10)
+      : [],
+    internalLinks: store.settings.autoInternalLinking
+      ? buildInternalLinkSuggestions(input.categoryLabel, `${title} ${bodyMarkdown}`)
+      : [],
+    offerMeta: normalizedOfferMeta,
+    qualityCheck: {
+      overallScore: 95,
+      passed: true,
+      riskLevel: 'low',
+      requiresOwnerApproval: false,
+      summary: 'Owner-authored manual publication.',
+      checks: [],
+      warnings: [],
+      blockingIssues: [],
+    },
+    status: publishNow ? 'Published' : 'Draft',
+    modeCreated: 'Manual',
+    scheduleSlotKey: null,
+    scheduledFor: null,
+    publishedAt: publishNow ? nowIso : null,
+    expiresAt: publishNow ? computeExpiresAtIso(nowIso) : null,
+    sourcePublishedAt: nowIso,
+    sourceUrlHash: null,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    firestoreSyncedAt: null,
+    autoPublished: false,
+    failureNote: null,
+  };
+
+  draftCandidate.qualityCheck = runQualityAndSafetyAudit(
+    draftCandidate,
+    store,
+    MIN_AI_PUBLISH_QUALITY_SCORE
+  );
+
+  try {
+    const validated = validateContentArticleForWrite(draftCandidate, {
+      existingDrafts: store.drafts,
+      knownBaselineSlugs: new Set([
+        ...getArchivedBaselineSlugSet(),
+        ...EXISTING_PUBLIC_ARTICLES_SEED.map((a) => a.slug),
+      ]),
+      pausedOfferIds: pausedSet,
+    });
+
+    const adminDb = getAdminFirestore();
+    let finalRecord = validated;
+    if (adminDb && publishNow) {
+      finalRecord = await publishArticleAtomicallyTx(adminDb, {
+        draft: validated,
+        existingDrafts: store.drafts,
+        knownBaselineSlugs: getArchivedBaselineSlugSet(),
+      });
+    }
+
+    store.drafts.unshift(finalRecord);
+    if (publishNow) {
+      appendExecutionLog(store, {
+        id: `log-${Date.now()}`,
+        startedAt: nowIso,
+        finishedAt: new Date().toISOString(),
+        trigger: 'manual-publish',
+        status: 'success',
+        sourcesChecked: 0,
+        topicsDiscovered: 0,
+        articlesResearched: 0,
+        draftsGenerated: 0,
+        autoPublishedCount: 0,
+        manualPublishedCount: 1,
+        duplicatesSkipped: 0,
+        failedJobsCount: 0,
+        message: `Manual Owner article published (10-day window · exempt from AI quota): "${finalRecord.title}".`,
+        errors: [],
+      });
+    }
+    saveAutopilotStore(store);
+    return { ok: true, draft: finalRecord };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Manual article validation failed.';
+    return {
+      ok: false,
+      error: msg,
+      conflict: msg.toLowerCase().includes('duplicate'),
+    };
+  }
+}
+
+export async function syncOfferStatesWithStore(params: {
+  pausedOfferIds: string[];
+  offerExpiresMap?: Record<string, string | null>;
+}): Promise<{ pausedOfferIds: string[]; updatedDraftCount: number }> {
+  const store = loadAutopilotStore();
+  const cleanPaused = Array.from(
+    new Set(
+      (params.pausedOfferIds || [])
+        .map((id) => String(id).trim())
+        .filter((id) => id.length > 0 && id.length <= 128)
+    )
+  );
+  store.pausedOfferIds = cleanPaused;
+  const pausedSet = new Set(cleanPaused);
+  const nowMs = Date.now();
+  let updatedDraftCount = 0;
+
+  const adminDb = getAdminFirestore();
+
+  for (let i = 0; i < store.drafts.length; i++) {
+    const draft = store.drafts[i];
+    if (!draft.offerMeta?.linkedOfferId) continue;
+
+    const offerId = draft.offerMeta.linkedOfferId;
+    const nextExpires =
+      params.offerExpiresMap && offerId in params.offerExpiresMap
+        ? params.offerExpiresMap[offerId]
+        : draft.offerMeta.offerExpiresAt;
+
+    const expiredOrPaused =
+      pausedSet.has(offerId) ||
+      Boolean(nextExpires && Number.isFinite(Date.parse(nextExpires)) && Date.parse(nextExpires) <= nowMs);
+
+    if (
+      draft.offerMeta.offerExpiredOrPaused !== expiredOrPaused ||
+      draft.offerMeta.offerExpiresAt !== nextExpires
+    ) {
+      const previousSnapshot = structuredClone(draft);
+      const updatedCandidate: AutopilotArticleDraft = {
+        ...draft,
+        offerMeta: {
+          ...draft.offerMeta,
+          offerExpiresAt: nextExpires ?? null,
+          offerExpiredOrPaused: expiredOrPaused,
+        },
+        updatedAt: new Date().toISOString(),
+      };
+
+      if (adminDb && draft.status === 'Published') {
+        try {
+          const synced = await updatePublishedArticleAtomicallyTx(adminDb, {
+            updatedDraft: updatedCandidate,
+            previousDraft: previousSnapshot,
+            existingDrafts: store.drafts,
+            knownBaselineSlugs: getArchivedBaselineSlugSet(),
+          });
+          store.drafts[i] = synced;
+        } catch {
+          store.drafts[i] = updatedCandidate;
+        }
+      } else {
+        store.drafts[i] = updatedCandidate;
+      }
+      updatedDraftCount += 1;
+    }
+  }
+
+  saveAutopilotStore(store);
+  return {
+    pausedOfferIds: cleanPaused,
+    updatedDraftCount,
+  };
+}
+
+export async function revalidateAndSaveDraftUpdate(
   draftId: string,
   updates: Partial<
     Pick<
       AutopilotArticleDraft,
-      'title' | 'seoTitle' | 'seoDescription' | 'categoryLabel' | 'categorySlug' | 'excerpt' | 'bodyMarkdown' | 'keywords' | 'scheduledFor' | 'status' | 'firestoreArticleId' | 'firestoreSyncedAt'
+      | 'title'
+      | 'seoTitle'
+      | 'seoDescription'
+      | 'categoryLabel'
+      | 'categorySlug'
+      | 'excerpt'
+      | 'bodyMarkdown'
+      | 'keywords'
+      | 'scheduledFor'
+      | 'status'
+      | 'firestoreArticleId'
+      | 'firestoreSyncedAt'
+      | 'offerMeta'
     >
   >
-): { ok: true; draft: AutopilotArticleDraft } | { ok: false; error: string } {
+): Promise<{ ok: true; draft: AutopilotArticleDraft } | { ok: false; error: string; notFound?: boolean }> {
   const store = loadAutopilotStore();
   const draft = store.drafts.find((d) => d.id === draftId);
   if (!draft) {
-    return { ok: false, error: 'Autopilot draft not found.' };
+    return { ok: false, error: 'Autopilot draft not found.', notFound: true };
   }
+
+  const previousSnapshot: AutopilotArticleDraft = structuredClone(draft);
+  const candidate: AutopilotArticleDraft = structuredClone(draft);
 
   if (typeof updates.title === 'string' && updates.title.trim()) {
-    draft.title = updates.title.trim().slice(0, 200);
+    candidate.title = updates.title.trim().slice(0, 200);
   }
   if (typeof updates.seoTitle === 'string' && updates.seoTitle.trim()) {
-    draft.seoTitle = updates.seoTitle.trim().slice(0, 120);
+    candidate.seoTitle = updates.seoTitle.trim().slice(0, 160);
   }
   if (typeof updates.seoDescription === 'string' && updates.seoDescription.trim()) {
-    draft.seoDescription = updates.seoDescription.trim().slice(0, 320);
+    candidate.seoDescription = updates.seoDescription.trim().slice(0, 320);
   }
   if (updates.categoryLabel) {
-    draft.categoryLabel = updates.categoryLabel;
+    candidate.categoryLabel = updates.categoryLabel;
   }
   if (updates.categorySlug) {
-    draft.categorySlug = updates.categorySlug;
+    candidate.categorySlug = updates.categorySlug;
   }
   if (typeof updates.excerpt === 'string') {
-    draft.excerpt = updates.excerpt.trim().slice(0, 1100);
+    candidate.excerpt = updates.excerpt.trim().slice(0, 1100);
   }
   if (typeof updates.bodyMarkdown === 'string') {
-    draft.bodyMarkdown = updates.bodyMarkdown.trim().slice(0, 24000);
+    candidate.bodyMarkdown = updates.bodyMarkdown.trim().slice(0, 40000);
   }
   if (Array.isArray(updates.keywords)) {
-    draft.keywords = updates.keywords.map((k) => String(k).trim()).filter(Boolean).slice(0, 10);
+    candidate.keywords = updates.keywords.map((k) => String(k).trim()).filter(Boolean).slice(0, 10);
   }
   if (updates.scheduledFor !== undefined) {
-    draft.scheduledFor = updates.scheduledFor;
+    candidate.scheduledFor = updates.scheduledFor;
   }
   if (updates.firestoreArticleId !== undefined) {
-    draft.firestoreArticleId = updates.firestoreArticleId;
+    candidate.firestoreArticleId = updates.firestoreArticleId;
   }
   if (updates.firestoreSyncedAt !== undefined) {
-    draft.firestoreSyncedAt = updates.firestoreSyncedAt;
+    candidate.firestoreSyncedAt = updates.firestoreSyncedAt;
+  }
+  if (updates.offerMeta !== undefined) {
+    candidate.offerMeta = updates.offerMeta;
   }
   if (updates.status && updates.status !== 'Published') {
-    draft.status = updates.status;
+    candidate.status = updates.status;
   }
 
-  draft.qualityCheck = runQualityAndSafetyAudit(draft, store, store.settings.minQualityScore);
-  draft.updatedAt = new Date().toISOString();
-  saveAutopilotStore(store);
+  candidate.qualityCheck = runQualityAndSafetyAudit(
+    candidate,
+    store,
+    Math.max(MIN_AI_PUBLISH_QUALITY_SCORE, store.settings.minQualityScore)
+  );
+  candidate.updatedAt = new Date().toISOString();
 
-  return { ok: true, draft };
+  // Safeguard 2: validate schema, transitions, and preserve publishedAt/expiresAt immutably
+  try {
+    const validated = validateContentArticleForWrite(candidate, {
+      existingDrafts: store.drafts,
+      knownBaselineSlugs: getArchivedBaselineSlugSet(),
+      previousDraft: previousSnapshot,
+      pausedOfferIds: buildPausedOfferSet(store),
+    });
+
+    const adminDb = getAdminFirestore();
+    let finalRecord = validated;
+    if (adminDb && (previousSnapshot.status === 'Published' || validated.status === 'Published')) {
+      finalRecord = await updatePublishedArticleAtomicallyTx(adminDb, {
+        updatedDraft: validated,
+        previousDraft: previousSnapshot,
+        existingDrafts: store.drafts,
+        knownBaselineSlugs: getArchivedBaselineSlugSet(),
+      });
+    }
+
+    const idx = store.drafts.findIndex((d) => d.id === draftId);
+    if (idx !== -1) {
+      store.drafts[idx] = finalRecord;
+    }
+    saveAutopilotStore(store);
+    return { ok: true, draft: finalRecord };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Article update validation failed.',
+    };
+  }
 }
 
-export function publishAutopilotDraft(
+export async function publishAutopilotDraft(
   draftId: string,
-  forceOwnerOverride = false
-): { ok: true; draft: AutopilotArticleDraft } | { ok: false; error: string } {
+  _forceOwnerOverride = false
+): Promise<{ ok: true; draft: AutopilotArticleDraft } | { ok: false; error: string; conflict?: boolean }> {
   const store = loadAutopilotStore();
   const draft = store.drafts.find((d) => d.id === draftId);
   if (!draft) {
     return { ok: false, error: 'Autopilot draft not found.' };
   }
 
-  // Single-publish enforcement
   if (draft.status === 'Published') {
-    return { ok: false, error: 'This article has already been published (duplicate publishing prevented).' };
-  }
-
-  draft.qualityCheck = runQualityAndSafetyAudit(draft, store, store.settings.minQualityScore);
-  if (draft.qualityCheck.blockingIssues.length > 0 && !forceOwnerOverride) {
     return {
       ok: false,
-      error: `Quality gate blocked publish: ${draft.qualityCheck.blockingIssues[0]}`,
+      error: 'This article has already been published (duplicate publishing prevented).',
+      conflict: true,
     };
   }
 
-  draft.status = 'Published';
-  draft.publishedAt = new Date().toISOString();
-  draft.updatedAt = draft.publishedAt;
-  draft.autoPublished = false;
-  draft.failureNote = null;
-  saveAutopilotStore(store);
+  const previousSnapshot: AutopilotArticleDraft = structuredClone(draft);
+  const minScore = Math.max(MIN_AI_PUBLISH_QUALITY_SCORE, store.settings.minQualityScore);
+  const reaudited = runQualityAndSafetyAudit(draft, store, minScore);
+  const nowIso = new Date().toISOString();
+  const isoWeekKey = getIsoWeekKeyEt(new Date(nowIso));
+  const sourceType = draft.sourceType === 'manual' ? 'manual' : 'ai';
 
-  return { ok: true, draft };
+  try {
+    // Safeguard 1: Owner-approved AI articles MUST still count toward the 3/week AI limit
+    assertWeeklyAiQuotaAvailable({
+      sourceType,
+      quotaRecord: store.weeklyQuotas?.[isoWeekKey] ?? null,
+      drafts: store.drafts,
+      targetWeekKey: isoWeekKey,
+      weeklyLimit: store.settings.weeklyAiLimit ?? store.settings.weeklyPublishLimit ?? 3,
+    });
+
+    const candidate: AutopilotArticleDraft = {
+      ...draft,
+      sourceType,
+      qualityCheck: reaudited,
+      status: 'Published',
+      publishedAt: nowIso,
+      expiresAt: computeExpiresAtIso(nowIso),
+      updatedAt: nowIso,
+      autoPublished: false,
+      failureNote: null,
+    };
+
+    const validated = validateContentArticleForWrite(candidate, {
+      existingDrafts: store.drafts,
+      knownBaselineSlugs: getArchivedBaselineSlugSet(),
+      previousDraft: previousSnapshot,
+      pausedOfferIds: buildPausedOfferSet(store),
+    });
+
+    const adminDb = getAdminFirestore();
+    let finalRecord = validated;
+    if (adminDb) {
+      finalRecord = await publishArticleAtomicallyTx(adminDb, {
+        draft: validated,
+        existingDrafts: store.drafts,
+        knownBaselineSlugs: getArchivedBaselineSlugSet(),
+        weeklyLimit: store.settings.weeklyAiLimit ?? store.settings.weeklyPublishLimit ?? 3,
+      });
+    }
+
+    const idx = store.drafts.findIndex((d) => d.id === draftId);
+    if (idx !== -1) {
+      store.drafts[idx] = finalRecord;
+    }
+    if (sourceType === 'ai') {
+      recordAiQuotaIncrement(store, isoWeekKey);
+    }
+    saveAutopilotStore(store);
+
+    return { ok: true, draft: finalRecord };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Publishing validation failed.';
+    return {
+      ok: false,
+      error: msg,
+      conflict: msg.toLowerCase().includes('quota') || msg.toLowerCase().includes('duplicate'),
+    };
+  }
+}
+
+async function runScheduledSlotTick(): Promise<void> {
+  const current = loadAutopilotStore();
+  if (!current.settings.automationEnabled) return;
+  if (isSchedulerRunning()) return;
+
+  const now = new Date();
+  const publishHourEt = current.settings.publishHourEt ?? DEFAULT_PUBLISH_HOUR_ET;
+  if (!isWithinScheduledCatchUpWindowEt(now, publishHourEt, DEFAULT_CATCH_UP_HOURS)) {
+    return;
+  }
+
+  const slotKey = getScheduledSlotKeyEt(now, publishHourEt);
+  const isoWeekKey = getIsoWeekKeyEt(now);
+  const weeklyLimit = Math.min(3, Math.max(1, current.settings.weeklyAiLimit ?? 3));
+
+  // Prevent duplicate execution for this Mon/Wed/Fri 9 AM ET slot
+  const localLock = current.schedulerLocks?.[slotKey];
+  if (
+    localLock?.status === 'completed' ||
+    current.drafts.some((d) => d.scheduleSlotKey === slotKey && d.status !== 'Rejected')
+  ) {
+    return;
+  }
+
+  const aiPublishedThisWeek = Math.max(
+    countAiPublishedInIsoWeek(current.drafts, isoWeekKey),
+    current.weeklyQuotas?.[isoWeekKey]?.aiPublishedCount ?? 0
+  );
+  if (aiPublishedThisWeek >= weeklyLimit) {
+    return;
+  }
+
+  const adminDb = getAdminFirestore();
+  let acquiredLeaseId: string | null = null;
+  if (adminDb) {
+    const lease = await acquireSlotLeaseTx(adminDb, {
+      slotKey,
+      isoWeekKey,
+      weeklyLimit,
+    });
+    if (!lease.acquired) {
+      return;
+    }
+    acquiredLeaseId = lease.lock.leaseId;
+  }
+
+  const nextCategory = selectNextTargetCategory(
+    current.drafts,
+    current.settings.categoryRotationIndex ?? 0,
+    now.getTime()
+  );
+
+  const log = await runAutopilotCycle({
+    trigger: 'scheduled',
+    discoverOnly: false,
+    maxDraftsOverride: 1,
+    targetCategory: nextCategory,
+    scheduleSlotKey: slotKey,
+  });
+
+  if (adminDb && acquiredLeaseId) {
+    try {
+      const lockRef = adminDb.collection(FIRESTORE_AI_COLLECTIONS.aiSchedulerLocks).doc(slotKey);
+      const snap = await lockRef.get();
+      if (snap.exists && snap.data()?.status === 'running' && snap.data()?.leaseId === acquiredLeaseId) {
+        await lockRef.update({
+          status: log.status === 'failed' ? 'failed' : 'completed',
+          outcome: log.autoPublishedCount > 0 ? 'published' : log.draftsGenerated > 0 ? 'awaiting-approval' : 'failed',
+        });
+      }
+    } catch {
+      // Non-fatal lock cleanup failure; lease TTL expires automatically
+    }
+  }
 }
 
 export function startAutopilotScheduler(): void {
@@ -478,19 +1121,12 @@ export function startAutopilotScheduler(): void {
 
   const store = loadAutopilotStore();
   if (store.settings.automationEnabled && !store.settings.nextRunAt) {
-    store.settings.nextRunAt = computeNextRunIso(store.settings.intervalMinutes);
+    store.settings.nextRunAt = computeNextScheduleIso(store);
     saveAutopilotStore(store);
   }
 
   schedulerTimer = setInterval(() => {
-    const current = loadAutopilotStore();
-    if (!current.settings.automationEnabled) return;
-    if (isSchedulerRunning()) return;
-
-    const nextMs = current.settings.nextRunAt ? Date.parse(current.settings.nextRunAt) : 0;
-    if (!Number.isFinite(nextMs) || Date.now() >= nextMs) {
-      void runAutopilotCycle({ trigger: 'scheduled', discoverOnly: false });
-    }
+    void runScheduledSlotTick();
   }, 60 * 1000);
 
   schedulerTimer.unref?.();
@@ -500,7 +1136,7 @@ export function computeUpdatedScheduleAfterSettingsChange(
   store: AutopilotStoreState
 ): void {
   if (store.settings.automationEnabled) {
-    store.settings.nextRunAt = computeNextRunIso(store.settings.intervalMinutes);
+    store.settings.nextRunAt = computeNextScheduleIso(store);
   } else {
     store.settings.nextRunAt = null;
   }

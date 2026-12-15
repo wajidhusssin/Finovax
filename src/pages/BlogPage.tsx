@@ -2,9 +2,9 @@ import { useMemo, useState } from 'react';
 import { ArrowRight, ChevronDown, Search } from 'lucide-react';
 import { Breadcrumbs } from '../components/Breadcrumbs';
 import { NewsletterSection } from '../components/NewsletterSection';
-import { BLOG_ARTICLES } from '../data/blog';
 import { FEATURED_GUIDES } from '../data/guides';
 import { BlogArticle, FinancialGuide, PageSlug } from '../types';
+import { isArticleFreshForPublicDisplay } from '../utils/articleFreshness';
 import { getPathForPage } from '../utils/router';
 
 interface BlogPageProps {
@@ -41,9 +41,19 @@ export function BlogPage({
   const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
 
   const allArticles = useMemo(() => {
-    const existingSlugs = new Set(BLOG_ARTICLES.map((a) => a.slug));
-    const uniqueExtra = extraArticles.filter((a) => !existingSlugs.has(a.slug));
-    return [...BLOG_ARTICLES, ...uniqueExtra];
+    const nowMs = Date.now();
+    const seenSlugs = new Set<string>();
+    const fresh: BlogArticle[] = [];
+    for (const article of extraArticles) {
+      if (!isArticleFreshForPublicDisplay(article.publishedAt, nowMs)) {
+        continue;
+      }
+      if (!seenSlugs.has(article.slug)) {
+        seenSlugs.add(article.slug);
+        fresh.push(article);
+      }
+    }
+    return fresh;
   }, [extraArticles]);
 
   const categories = useMemo(() => {
@@ -130,7 +140,16 @@ export function BlogPage({
             </div>
           </div>
 
-          {filteredArticles.length === 0 ? (
+          {allArticles.length === 0 ? (
+            <div className="fintech-card p-10 text-center space-y-3">
+              <p className="font-display text-lg font-bold text-white">
+                New Weekly Articles Publishing Soon
+              </p>
+              <p className="text-sm text-[#94A3B8] max-w-xl mx-auto leading-relaxed">
+                FinovaX displays educational articles published within the latest 10 days. New financial articles publish Mondays, Wednesdays, and Fridays—explore our Core Comparison Guides below in the meantime.
+              </p>
+            </div>
+          ) : filteredArticles.length === 0 ? (
             <div className="fintech-card p-10 text-center space-y-3">
               <p className="font-display text-lg font-bold text-white">
                 No matching educational articles found

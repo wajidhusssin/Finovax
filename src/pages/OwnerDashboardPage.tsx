@@ -54,7 +54,7 @@ import {
   saveSocialCampaigns,
 } from '../services/storageService';
 import { PRODUCT_CATEGORIES } from '../data/categories';
-import { PageSlug } from '../types';
+import { BlogArticle, PageSlug } from '../types';
 import {
   AutomationRule,
   CalendarTask,
@@ -76,7 +76,12 @@ import {
   MarketingCalendarSection,
   SocialCampaignsSection,
 } from '../components/dashboard/ContentAndPlanningSections';
-import { AutopilotArticleDraft } from '../services/autopilotService';
+import {
+  AutopilotArticleDraft,
+  fetchArchivedBaselineArticles,
+  fetchPublicPublishedAutopilotArticles,
+  syncOfferStatesWithAutopilot,
+} from '../services/autopilotService';
 import { DashboardOverview } from '../components/dashboard/DashboardOverview';
 import { ManageOffersSection } from '../components/dashboard/ManageOffersSection';
 import {
@@ -180,6 +185,11 @@ export function OwnerDashboardPage({
   const [commissionsDbError, setCommissionsDbError] = useState<string | null>(null);
   const [automationRules, setAutomationRules] = useState<AutomationRule[]>(() =>
     loadAutomationRules()
+  );
+  const [archivedBaselineArticles, setArchivedBaselineArticles] = useState<BlogArticle[]>([]);
+  const [freshPublicArticleCount, setFreshPublicArticleCount] = useState(0);
+  const [preselectedOfferForBuilder, setPreselectedOfferForBuilder] = useState<ManagedOffer | null>(
+    null
   );
 
   const refreshOffers = useCallback(async () => {
@@ -379,6 +389,12 @@ export function OwnerDashboardPage({
     void refreshAffiliateClicks();
     void refreshConversions();
     void refreshCommissions();
+    void fetchArchivedBaselineArticles()
+      .then((items) => setArchivedBaselineArticles(items))
+      .catch(() => {});
+    void fetchPublicPublishedAutopilotArticles()
+      .then((items) => setFreshPublicArticleCount(items.length))
+      .catch(() => {});
     if (dbStatus.canPersistToCloud) {
       void testFirestoreConnection();
     }
@@ -399,7 +415,9 @@ export function OwnerDashboardPage({
     try {
       const res = await offerRepository.createOffer(input, session.uid);
       if (res.ok && res.data) {
-        setOffers((prev) => [res.data!, ...prev]);
+        const nextOffers = [res.data!, ...offers];
+        setOffers(nextOffers);
+        void syncOfferStatesWithAutopilot(nextOffers).catch(() => {});
       } else if (!res.ok) {
         setOfferDbError(res.error || 'Unable to create offer.');
       }
@@ -416,7 +434,9 @@ export function OwnerDashboardPage({
     try {
       const res = await offerRepository.updateOffer(id, input, session.uid);
       if (res.ok && res.data) {
-        setOffers((prev) => prev.map((item) => (item.id === id ? res.data! : item)));
+        const nextOffers = offers.map((item) => (item.id === id ? res.data! : item));
+        setOffers(nextOffers);
+        void syncOfferStatesWithAutopilot(nextOffers).catch(() => {});
       } else if (!res.ok) {
         setOfferDbError(res.error || 'Unable to update offer.');
       }
@@ -433,7 +453,9 @@ export function OwnerDashboardPage({
     try {
       const res = await offerRepository.toggleOfferStatus(offer, session.uid);
       if (res.ok && res.data) {
-        setOffers((prev) => prev.map((item) => (item.id === offer.id ? res.data! : item)));
+        const nextOffers = offers.map((item) => (item.id === offer.id ? res.data! : item));
+        setOffers(nextOffers);
+        void syncOfferStatesWithAutopilot(nextOffers).catch(() => {});
       } else if (!res.ok) {
         setOfferDbError(res.error || 'Unable to toggle offer status.');
       }
@@ -450,7 +472,9 @@ export function OwnerDashboardPage({
     try {
       const res = await offerRepository.deleteOffer(id, session.uid);
       if (res.ok) {
-        setOffers((prev) => prev.filter((item) => item.id !== id));
+        const nextOffers = offers.filter((item) => item.id !== id);
+        setOffers(nextOffers);
+        void syncOfferStatesWithAutopilot(nextOffers).catch(() => {});
       } else {
         setOfferDbError(res.error || 'Unable to delete offer.');
       }
@@ -466,6 +490,7 @@ export function OwnerDashboardPage({
     const res = await offerRepository.resetDemoSeed();
     if (res.ok && res.data) {
       setOffers(res.data);
+      void syncOfferStatesWithAutopilot(res.data).catch(() => {});
     }
     return res;
   };
@@ -1257,6 +1282,8 @@ export function OwnerDashboardPage({
             <DashboardOverview
               offers={offers}
               localDrafts={localDrafts}
+              freshPublicCount={freshPublicArticleCount}
+              archivedBaselineCount={archivedBaselineArticles.length}
               dbStatus={dbStatus}
               onSelectSection={setActiveSection}
             />
@@ -1265,6 +1292,9 @@ export function OwnerDashboardPage({
           {activeSection === 'ai-article-autopilot' && (
             <AIArticleAutopilotSection
               existingWorkspaceDrafts={localDrafts}
+              offers={offers}
+              preselectedOfferForBuilder={preselectedOfferForBuilder}
+              onClearPreselectedOffer={() => setPreselectedOfferForBuilder(null)}
               dbStatus={dbStatus}
               onSyncDraftToBlogManager={handleSyncAutopilotDraftToBlogManager}
               onNavigatePublic={onNavigatePublic}
@@ -1297,6 +1327,10 @@ export function OwnerDashboardPage({
               onToggleOfferStatus={handleToggleOfferStatus}
               onDeleteOffer={handleDeleteOffer}
               onResetOffers={handleResetOffers}
+              onBuildOfferArticle={(offer) => {
+                setPreselectedOfferForBuilder(offer);
+                setActiveSection('ai-article-autopilot');
+              }}
             />
           )}
 
@@ -1311,6 +1345,7 @@ export function OwnerDashboardPage({
           {activeSection === 'content-manager' && (
             <ContentManagerSection
               localDrafts={localDrafts}
+              archivedBaselineArticles={archivedBaselineArticles}
               dbStatus={dbStatus}
               isLoading={isLoadingArticles}
               dbError={articleDbError}

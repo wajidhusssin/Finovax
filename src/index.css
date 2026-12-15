@@ -388,6 +388,16 @@ html[data-theme="light"] [class*="bg-[#151F30]/90"] .text-\[\#10B981\] {
   color: #34D399;
 }
 
+input[type="search"]::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+html[data-theme="light"] mark.search-highlight {
+  background-color: rgba(16, 185, 129, 0.16);
+  color: #047857;
+}
+
 .text-balance {
   text-wrap: balance;
 }
@@ -404,4 +414,30 @@ html[data-theme="light"] [class*="bg-[#151F30]/90"] .text-\[\#10B981\] {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
   }
+}
+
+@keyframes marquee {
+  0% { transform: translateX(0%); }
+  100% { transform: translateX(-50%); }
+}
+
+.animate-marquee {
+  display: inline-flex;
+  white-space: nowrap;
+  animation: marquee 75s linear infinite;
+}
+
+.animate-marquee:hover {
+  animation-play-state: paused;
+}
+
+html[data-theme="light"] .marquee-banner-strip {
+  background-color: #FFFFFF !important;
+  border-bottom: 1px solid #E2E8F0 !important;
+}
+
+html[data-theme="light"] .animate-marquee,
+html[data-theme="light"] .animate-marquee span,
+html[data-theme="light"] .animate-marquee strong {
+  color: #000000 !important;
 }

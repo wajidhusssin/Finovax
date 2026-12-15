@@ -32,14 +32,17 @@ function getAdminDatabase() {
     throw new Error('FIREBASE_PROJECT_ID (or GOOGLE_CLOUD_PROJECT) must be configured for server-side Firestore.');
   }
 
-  if (getApps().length === 0) {
-    initializeApp({
-      credential: applicationDefault(),
-      projectId,
-    });
-  }
+  const app = getApps()[0] ?? initializeApp({
+    credential: applicationDefault(),
+    projectId,
+  });
+  const databaseId = (
+    process.env.FIREBASE_DATABASE_ID ||
+    process.env.VITE_FIREBASE_DATABASE_ID ||
+    ''
+  ).trim();
 
-  return getFirestore();
+  return databaseId ? getFirestore(app, databaseId) : getFirestore(app);
 }
 
 function validateState(value: unknown): value is AutopilotStoreState {

@@ -54,3 +54,13 @@ This avoids an unnecessary data-model rewrite in the first migration. If documen
 - The current store API is synchronous; routes, scheduler, public article handlers, and sitemap code must be refactored together to avoid mixed persistence paths.
 - No server-side Admin SDK credential provisioning is represented in the repository. Hosting secrets must be configured outside GitHub.
 - The current Firestore collection/rules model does not yet include an Autopilot store document. Any rule change must be separately reviewed; Admin SDK access itself is controlled by server authorization, not client rules.
+
+
+## Implementation checkpoint (feature branch)
+
+- Added `server/autopilot/firestoreStore.ts`: server-only Firebase Admin initialization via Application Default Credentials, owner-scoped document access, schema validation, transaction-based updates, and create-only import.
+- Added `scripts/migrate-autopilot-store.ts`: dry-run by default; `--apply` is explicit; refuses to run without `FINOVAX_OWNER_UID`; never overwrites an existing cloud document.
+- Added `firebase-admin` and the `migrate:autopilot` npm script.
+- Added `docs/FIREBASE_ADMIN_SETUP.md` with hosting secret guidance.
+
+**Not yet integrated:** API routes, scheduler, public article handlers, sitemap, and server startup still use the synchronous JSON store. Do not deploy or run the migration yet. The next implementation phase must convert these call sites to asynchronous repository operations and add automated tests before preview deployment.

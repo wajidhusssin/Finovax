@@ -46,10 +46,10 @@ export function FinovaXLogo({
   return (
     <div className={`inline-flex items-center gap-2.5 select-none ${className}`}>
       <img
-        src="/assets/aistudio/eacc445c-c5be-4824-9327-266e1c875ba3_6e6f845d.png"
+        src="/assets/finovax-logo.png"
         alt="FinovaX — The Future of Financial Growth"
         width={180}
-        height={44}
+        height={60}
         className={`${heightClass} w-auto object-contain`}
       />
     </div>

@@ -85,7 +85,7 @@ function buildOrganizationSchema(origin: string) {
     '@id': `${origin}/#organization`,
     name: SITE_NAME,
     url: `${origin}/`,
-    logo: `${origin}/assets/aistudio/eacc445c-c5be-4824-9327-266e1c875ba3_6e6f845d.png`,
+    logo: `${origin}/assets/finovax-logo.png`,
     founder: {
       '@type': 'Person',
       name: 'Wajid Hussain',

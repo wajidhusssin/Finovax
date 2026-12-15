@@ -10,6 +10,7 @@ import {
   getPublishedAutopilotArticleBySlug,
   getPublishedAutopilotArticles,
 } from './server/autopilot/store.ts';
+import { FINOVAX_LOGO_PNG_BASE64 } from './src/assets/finovaxLogoPng.ts';
 
 dotenv.config({ path: '.env.local' });
 dotenv.config();
@@ -417,6 +418,12 @@ async function startServer() {
     ].join('\n');
 
     res.type('application/xml; charset=utf-8').send(xml);
+  });
+
+  const finovaxLogoBuffer = Buffer.from(FINOVAX_LOGO_PNG_BASE64, 'base64');
+  app.get('/assets/finovax-logo.png', (_req, res) => {
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.type('image/png').send(finovaxLogoBuffer);
   });
 
   let viteServer: import('vite').ViteDevServer | null = null;

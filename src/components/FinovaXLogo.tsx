@@ -1,3 +1,5 @@
+import { FINOVAX_LOGO_PNG_DATA_URI } from '../assets/finovaxLogoPng';
+
 interface FinovaXLogoProps {
   size?: 'sm' | 'md' | 'lg';
   showWordmark?: boolean;
@@ -46,7 +48,7 @@ export function FinovaXLogo({
   return (
     <div className={`inline-flex items-center gap-2.5 select-none ${className}`}>
       <img
-        src="/assets/finovax-logo.png"
+        src={FINOVAX_LOGO_PNG_DATA_URI}
         alt="FinovaX — The Future of Financial Growth"
         width={180}
         height={60}

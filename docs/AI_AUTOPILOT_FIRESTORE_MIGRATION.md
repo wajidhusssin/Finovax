@@ -64,3 +64,38 @@ This avoids an unnecessary data-model rewrite in the first migration. If documen
 - Added `docs/FIREBASE_ADMIN_SETUP.md` with hosting secret guidance.
 
 **Not yet integrated:** API routes, scheduler, public article handlers, sitemap, and server startup still use the synchronous JSON store. Do not deploy or run the migration yet. The next implementation phase must convert these call sites to asynchronous repository operations and add automated tests before preview deployment.
+
+
+## Architecture correction before route integration
+
+The initial single-document proposal and the first adapter are prototypes only and must not be enabled for production. Firestore documents have a 1 MiB size limit; full article bodies, growing drafts, research queue entries, and execution logs should not all be packed into one owner document.
+
+Use an owner-scoped collection layout instead:
+
+- `autopilotOwners/{ownerUid}`: schema version, settings, revision, scheduler lease metadata, and timestamps only.
+- `autopilotOwners/{ownerUid}/sources/{sourceId}`
+- `autopilotOwners/{ownerUid}/researchQueue/{itemId}`
+- `autopilotOwners/{ownerUid}/drafts/{draftId}`
+- `autopilotOwners/{ownerUid}/logs/{logId}`
+- `autopilotOwners/{ownerUid}/knownExternalArticles/{slug}`
+
+The implementation must preserve current API response shapes by assembling the owner view from these collections. Add pagination or bounded queries for logs and queue history, and avoid loading unbounded data into every request.
+
+### Required concurrency controls
+
+- Use a Firestore transaction/lease to ensure only one scheduler execution is active for an owner across multiple server instances.
+- Use transaction-backed writes or document-level updates so one route cannot overwrite unrelated changes from a stale whole-store snapshot.
+- Make scheduler progress durable in bounded batches; do not hold a transaction open while fetching feeds or generating AI content.
+- Ensure lease expiry/recovery if a server instance stops unexpectedly.
+- Keep public published-article reads restricted to published fields only.
+
+### Required integration gates
+
+Before enabling Firestore in the API routes or scheduler:
+1. Replace the single-document prototype with the collection-based repository.
+2. Convert every route, public article handler, sitemap/SEO lookup, and scheduler caller to awaited repository operations.
+3. Add emulator-backed repository tests for pagination, concurrent writes, lease acquisition/expiry, publish status transitions, and owner isolation.
+4. Verify the Firestore project and database ID used by the server match the intended production project.
+5. Run typecheck, build, and integration tests on the feature branch.
+
+The existing JSON store remains the current runtime implementation until all gates pass. Do not run the migration command or deploy the prototype adapter.

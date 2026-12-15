@@ -34,3 +34,10 @@ The import is transactionally create-only. If the target owner document already 
 ## Current integration status
 
 The Admin SDK adapter and migration command are groundwork only. Existing Autopilot API routes and scheduler still use the legacy synchronous file store. Do not enable or rely on the new cloud store until those callers have been converted to awaited Firestore operations, tests pass, and a preview deployment has been verified.
+
+
+## Important: integration is not ready yet
+
+The current Firestore adapter and migration script are prototypes using a single owner document. They are not approved for production use because the complete Autopilot state can exceed Firestore's 1 MiB document limit. The production implementation is being redesigned to use owner-scoped subcollections with scheduler leases and bounded reads/writes.
+
+Do not run `npm run migrate:autopilot -- --apply`, do not configure production to use this prototype, and do not deploy it until the collection-based repository and integration tests replace this prototype.

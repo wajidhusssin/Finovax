@@ -134,22 +134,40 @@ export async function putAutopilotRecord<T extends { id: string }>(
 ): Promise<void> {
   const id = cleanId(record.id);
   const { id: _id, ...data } = record;
-  await ownerRef().collection(collection).doc(id).set({ ...data, updatedAt: new Date().toISOString() }, { merge: true });
-  await ownerRef().update({ revision: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() });
+  const parent = ownerRef();
+  const recordRef = parent.collection(collection).doc(id);
+  await database().runTransaction(async (tx) => {
+    const owner = await tx.get(parent);
+    if (!owner.exists || owner.get('schemaVersion') !== SCHEMA_VERSION) throw new Error('Autopilot owner store is not initialized.');
+    tx.set(recordRef, { ...data, updatedAt: new Date().toISOString() }, { merge: true });
+    tx.update(parent, { revision: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() });
+  });
 }
 
 export async function deleteAutopilotRecord(
   collection: 'sources' | 'researchQueue' | 'drafts' | 'logs' | 'knownExternalArticles',
   id: string
 ): Promise<void> {
-  await ownerRef().collection(collection).doc(cleanId(id)).delete();
-  await ownerRef().update({ revision: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() });
+  const parent = ownerRef();
+  const recordRef = parent.collection(collection).doc(cleanId(id));
+  await database().runTransaction(async (tx) => {
+    const owner = await tx.get(parent);
+    if (!owner.exists || owner.get('schemaVersion') !== SCHEMA_VERSION) throw new Error('Autopilot owner store is not initialized.');
+    tx.delete(recordRef);
+    tx.update(parent, { revision: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() });
+  });
 }
 
 export async function putKnownExternalArticle(article: { title: string; slug: string }): Promise<void> {
   const id = cleanId(article.slug);
-  await ownerRef().collection('knownExternalArticles').doc(id).set(article, { merge: true });
-  await ownerRef().update({ revision: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() });
+  const parent = ownerRef();
+  const recordRef = parent.collection('knownExternalArticles').doc(id);
+  await database().runTransaction(async (tx) => {
+    const owner = await tx.get(parent);
+    if (!owner.exists || owner.get('schemaVersion') !== SCHEMA_VERSION) throw new Error('Autopilot owner store is not initialized.');
+    tx.set(recordRef, article, { merge: true });
+    tx.update(parent, { revision: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() });
+  });
 }
 
 /** Public readers query only published drafts and never load private owner collections. */
@@ -178,7 +196,7 @@ export async function getCollectionPublishedArticleBySlug(slug: string): Promise
 export async function appendCollectionExecutionLog(log: AutopilotExecutionLog): Promise<void> {
   const ref = ownerRef().collection('logs').doc(cleanId(log.id));
   await ref.set(log);
-  const old = await ownerRef().collection('logs').orderBy('startedAt', 'desc').offset(LIMITS.logs).select().get();
+  const old = await ownerRef().collection('logs').orderBy('startedAt', 'desc').offset(LIMITS.logs).limit(500).get();
   if (!old.empty) {
     const batch = database().batch();
     old.docs.forEach((doc) => batch.delete(doc.ref));
@@ -201,6 +219,23 @@ export async function acquireAutopilotSchedulerLease(token: string, ttlMs = 5 * 
     if (!snap.exists || snap.get('schemaVersion') !== SCHEMA_VERSION) throw new Error('Autopilot owner store is not initialized.');
     const lease = snap.get('schedulerLease') as SchedulerLease | null;
     if (lease && lease.expiresAt > now && lease.token !== token) return false;
+    tx.update(ref, {
+      schedulerLease: { token, expiresAt: now + Math.max(30_000, ttlMs) },
+      updatedAt: FieldValue.serverTimestamp(),
+    });
+    return true;
+  });
+}
+
+/** Extend an owned lease before it expires during a long-running cycle. */
+export async function renewAutopilotSchedulerLease(token: string, ttlMs = 5 * 60_000): Promise<boolean> {
+  const ref = ownerRef();
+  const now = Date.now();
+  return database().runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists || snap.get('schemaVersion') !== SCHEMA_VERSION) return false;
+    const lease = snap.get('schedulerLease') as SchedulerLease | null;
+    if (lease?.token !== token || lease.expiresAt <= now) return false;
     tx.update(ref, {
       schedulerLease: { token, expiresAt: now + Math.max(30_000, ttlMs) },
       updatedAt: FieldValue.serverTimestamp(),

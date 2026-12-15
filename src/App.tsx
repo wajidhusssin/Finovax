@@ -48,6 +48,12 @@ import {
   PRODUCT_SLUGS,
 } from './utils/router';
 import { applySeoTags } from './utils/seo';
+import {
+  ThemeMode,
+  applyThemeToDocument,
+  getStoredTheme,
+  saveThemePreference,
+} from './utils/theme';
 
 export default function App() {
   const [currentPage, setCurrentPage] = useState<PageSlug>(() =>
@@ -68,6 +74,19 @@ export default function App() {
     PublicPublishedAutopilotArticle[]
   >([]);
   const [isLoadingAutopilotArticles, setIsLoadingAutopilotArticles] = useState(true);
+  const [theme, setTheme] = useState<ThemeMode>(() => getStoredTheme());
+
+  useEffect(() => {
+    applyThemeToDocument(theme);
+  }, [theme]);
+
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => {
+      const next: ThemeMode = prev === 'dark' ? 'light' : 'dark';
+      saveThemePreference(next);
+      return next;
+    });
+  }, []);
 
   // Normalize legacy #/... URLs to clean pathname URLs for SEO/canonical consistency
   useEffect(() => {
@@ -185,6 +204,8 @@ export default function App() {
             setOwnerSession(session);
           }}
           onBackToSite={() => navigate('home')}
+          theme={theme}
+          onToggleTheme={toggleTheme}
         />
       );
     }
@@ -197,6 +218,8 @@ export default function App() {
           setOwnerSession(null);
         }}
         onNavigatePublic={(page) => navigate(page)}
+        theme={theme}
+        onToggleTheme={toggleTheme}
       />
     );
   }
@@ -212,6 +235,8 @@ export default function App() {
         currentPage={currentPage}
         onNavigate={navigate}
         onCompareClick={handleHeaderCompareClick}
+        theme={theme}
+        onToggleTheme={toggleTheme}
       />
 
       <main className="flex-1">

@@ -24,6 +24,8 @@ import {
 import { getFirebaseConfigStatus } from '../services/firebase/firebaseConfig';
 import { DemoOwnerSession } from '../types/dashboard';
 import { FinovaXLogo } from '../components/FinovaXLogo';
+import { ThemeToggleButton } from '../components/ThemeToggleButton';
+import { ThemeMode } from '../utils/theme';
 
 interface OwnerLoginPageProps {
   externalError?: string | null;
@@ -31,6 +33,8 @@ interface OwnerLoginPageProps {
   onClearExternalState?: () => void;
   onAuthenticated: (session: DemoOwnerSession) => void;
   onBackToSite: () => void;
+  theme: ThemeMode;
+  onToggleTheme: () => void;
 }
 
 export function OwnerLoginPage({
@@ -39,6 +43,8 @@ export function OwnerLoginPage({
   onClearExternalState,
   onAuthenticated,
   onBackToSite,
+  theme,
+  onToggleTheme,
 }: OwnerLoginPageProps) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -150,7 +156,7 @@ export function OwnerLoginPage({
 
   return (
     <div className="min-h-screen bg-[#0B1220] bg-[radial-gradient(ellipse_at_top,_rgba(16,185,129,0.14),_transparent_58%)] flex flex-col justify-between p-4 sm:p-6 text-[#F8FAFC]">
-      <div className="max-w-[1200px] w-full mx-auto pt-2">
+      <div className="max-w-[1200px] w-full mx-auto pt-2 flex items-center justify-between gap-4">
         <button
           type="button"
           onClick={onBackToSite}
@@ -159,6 +165,8 @@ export function OwnerLoginPage({
           <ArrowLeft className="w-4 h-4 text-[#10B981]" aria-hidden="true" />
           <span>Back to Public Website</span>
         </button>
+
+        <ThemeToggleButton theme={theme} onToggle={onToggleTheme} />
       </div>
 
       <main className="w-full max-w-md mx-auto my-8">

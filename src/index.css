@@ -17,7 +17,8 @@
 }
 
 @layer base {
-  html {
+  html,
+  body {
     font-family: var(--font-sans);
     scroll-behavior: smooth;
     background-color: #0B1220;
@@ -38,6 +39,19 @@
   input::placeholder, textarea::placeholder {
     color: #64748B !important;
   }
+}
+
+/* FinovaX Logo Dark/Light Asset Switching */
+.finovax-logo-light {
+  display: none;
+}
+
+html[data-theme="light"] .finovax-logo-dark {
+  display: none;
+}
+
+html[data-theme="light"] .finovax-logo-light {
+  display: block;
 }
 
 .fintech-card {
@@ -62,6 +76,316 @@
 .fintech-card-interactive:hover {
   border-color: rgba(16, 185, 129, 0.5);
   box-shadow: 0 14px 30px -4px rgba(16, 185, 129, 0.12), 0 10px 15px -3px rgba(0, 0, 0, 0.4);
+}
+
+/* Dark Theme harmonization for Owner Dashboard tables, charts, forms & cards */
+html:not([data-theme="light"]) .dashboard-workspace .text-\[\#10243A\] {
+  color: #F8FAFC;
+}
+
+html:not([data-theme="light"]) .dashboard-workspace .text-slate-700,
+html:not([data-theme="light"]) .dashboard-workspace .text-slate-600 {
+  color: #CBD5E1;
+}
+
+html:not([data-theme="light"]) .dashboard-workspace .text-slate-500 {
+  color: #94A3B8;
+}
+
+html:not([data-theme="light"]) .dashboard-workspace .bg-white {
+  background-color: #151F30;
+}
+
+html:not([data-theme="light"]) .dashboard-workspace .bg-slate-50,
+html:not([data-theme="light"]) .dashboard-workspace .bg-slate-50\/80,
+html:not([data-theme="light"]) .dashboard-workspace .bg-slate-50\/70,
+html:not([data-theme="light"]) .dashboard-workspace .bg-slate-50\/40,
+html:not([data-theme="light"]) .dashboard-workspace .bg-slate-100,
+html:not([data-theme="light"]) .dashboard-workspace .bg-slate-200 {
+  background-color: #1C293B;
+}
+
+html:not([data-theme="light"]) .dashboard-workspace .hover\:bg-slate-50\/70:hover,
+html:not([data-theme="light"]) .dashboard-workspace .hover\:bg-slate-50:hover {
+  background-color: rgba(28, 41, 59, 0.75);
+}
+
+html:not([data-theme="light"]) .dashboard-workspace .border-slate-100,
+html:not([data-theme="light"]) .dashboard-workspace .border-slate-200,
+html:not([data-theme="light"]) .dashboard-workspace .border-slate-200\/80,
+html:not([data-theme="light"]) .dashboard-workspace .border-slate-200\/70,
+html:not([data-theme="light"]) .dashboard-workspace .border-slate-300 {
+  border-color: #263449;
+}
+
+html:not([data-theme="light"]) .dashboard-workspace .bg-\[\#10243A\] {
+  background-color: #334155;
+}
+
+html:not([data-theme="light"]) .dashboard-workspace .hover\:bg-\[\#16324F\]:hover {
+  background-color: #475569;
+}
+
+html:not([data-theme="light"]) .dashboard-workspace .bg-sky-50 {
+  background-color: rgba(14, 165, 233, 0.14);
+}
+html:not([data-theme="light"]) .dashboard-workspace .text-sky-800 {
+  color: #7DD3FC;
+}
+html:not([data-theme="light"]) .dashboard-workspace .border-sky-200 {
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+html:not([data-theme="light"]) .dashboard-workspace .bg-amber-50,
+html:not([data-theme="light"]) .dashboard-workspace .bg-amber-50\/60,
+html:not([data-theme="light"]) .dashboard-workspace .bg-amber-100 {
+  background-color: rgba(245, 158, 11, 0.14);
+}
+html:not([data-theme="light"]) .dashboard-workspace .text-amber-700,
+html:not([data-theme="light"]) .dashboard-workspace .text-amber-800,
+html:not([data-theme="light"]) .dashboard-workspace .text-amber-900 {
+  color: #FCD34D;
+}
+html:not([data-theme="light"]) .dashboard-workspace .border-amber-200,
+html:not([data-theme="light"]) .dashboard-workspace .border-amber-200\/70 {
+  border-color: rgba(251, 191, 36, 0.35);
+}
+
+html:not([data-theme="light"]) .dashboard-workspace .bg-rose-50,
+html:not([data-theme="light"]) .dashboard-workspace .hover\:bg-rose-50:hover {
+  background-color: rgba(244, 63, 94, 0.14);
+}
+html:not([data-theme="light"]) .dashboard-workspace .text-rose-700,
+html:not([data-theme="light"]) .dashboard-workspace .text-rose-800,
+html:not([data-theme="light"]) .dashboard-workspace .hover\:text-rose-700:hover {
+  color: #FDA4AF;
+}
+html:not([data-theme="light"]) .dashboard-workspace .border-rose-200 {
+  border-color: rgba(244, 63, 94, 0.35);
+}
+
+/* ==========================================================================
+   FinovaX Clean Light Theme (html[data-theme="light"])
+   ========================================================================== */
+html[data-theme="light"],
+html[data-theme="light"] body {
+  background-color: #F8FAFC;
+  color: #0F172A;
+}
+
+html[data-theme="light"] h1,
+html[data-theme="light"] h2,
+html[data-theme="light"] h3,
+html[data-theme="light"] h4,
+html[data-theme="light"] .font-display {
+  color: #0F172A;
+}
+
+html[data-theme="light"] input,
+html[data-theme="light"] select,
+html[data-theme="light"] textarea {
+  background-color: #FFFFFF !important;
+  border-color: #CBD5E1 !important;
+  color: #0F172A !important;
+}
+
+html[data-theme="light"] input::placeholder,
+html[data-theme="light"] textarea::placeholder {
+  color: #64748B !important;
+}
+
+html[data-theme="light"] .fintech-card,
+html[data-theme="light"] .fintech-card-interactive {
+  background-color: #FFFFFF;
+  border-color: #E2E8F0;
+  color: #0F172A;
+  box-shadow: 0 4px 18px -4px rgba(15, 23, 42, 0.07), 0 2px 6px -2px rgba(15, 23, 42, 0.04);
+}
+
+html[data-theme="light"] .fintech-card-interactive:hover {
+  border-color: rgba(5, 150, 105, 0.55);
+  box-shadow: 0 12px 26px -6px rgba(16, 185, 129, 0.14), 0 6px 12px -4px rgba(15, 23, 42, 0.06);
+}
+
+/* Backgrounds & Surfaces */
+html[data-theme="light"] .bg-\[\#0B1220\] {
+  background-color: #F8FAFC;
+}
+
+html[data-theme="light"] .bg-\[\#0B1220\]\/80 {
+  background-color: rgba(15, 23, 42, 0.48);
+}
+
+html[data-theme="light"] .bg-\[\#0B1220\]\/60 {
+  background-color: #F1F5F9;
+}
+
+html[data-theme="light"] .bg-\[\#0A101C\] {
+  background-color: #FFFFFF;
+}
+
+html[data-theme="light"] .bg-\[\#0A101C\]\/95 {
+  background-color: rgba(255, 255, 255, 0.95);
+}
+
+html[data-theme="light"] .bg-\[\#0A1829\]\/65 {
+  background-color: rgba(241, 245, 249, 0.92);
+}
+
+html[data-theme="light"] .bg-\[\#151F30\] {
+  background-color: #FFFFFF;
+}
+
+html[data-theme="light"] .bg-\[\#151F30\]\/95 {
+  background-color: rgba(255, 255, 255, 0.96);
+}
+
+html[data-theme="light"] .bg-\[\#1C293B\],
+html[data-theme="light"] .bg-\[\#1C293B\]\/60 {
+  background-color: #F1F5F9;
+}
+
+html[data-theme="light"] .bg-\[\#263449\],
+html[data-theme="light"] .bg-slate-800 {
+  background-color: #E2E8F0;
+}
+
+html[data-theme="light"] .hover\:bg-\[\#1C293B\]:hover,
+html[data-theme="light"] .hover\:bg-\[\#151F30\]:hover {
+  background-color: #F1F5F9;
+}
+
+html[data-theme="light"] .hover\:bg-\[\#263449\]:hover {
+  background-color: #E2E8F0;
+}
+
+/* Borders */
+html[data-theme="light"] .border-\[\#263449\] {
+  border-color: #E2E8F0;
+}
+
+/* Text Colors */
+html[data-theme="light"] .text-\[\#F8FAFC\],
+html[data-theme="light"] .text-white {
+  color: #0F172A;
+}
+
+html[data-theme="light"] .text-slate-200 {
+  color: #334155;
+}
+
+html[data-theme="light"] .text-slate-300 {
+  color: #475569;
+}
+
+html[data-theme="light"] .text-\[\#94A3B8\],
+html[data-theme="light"] .text-slate-400 {
+  color: #64748B;
+}
+
+html[data-theme="light"] .text-\[\#10B981\] {
+  color: #059669;
+}
+
+html[data-theme="light"] .text-\[\#34D399\] {
+  color: #047857;
+}
+
+html[data-theme="light"] .hover\:text-white:hover {
+  color: #0F172A;
+}
+
+html[data-theme="light"] .hover\:text-rose-300:hover {
+  color: #BE123C;
+}
+
+/* Dark Status Pills Converted for Light Surfaces */
+html[data-theme="light"] .bg-rose-950\/60,
+html[data-theme="light"] .bg-rose-950\/50,
+html[data-theme="light"] .bg-rose-950\/40 {
+  background-color: #FFF1F2;
+}
+html[data-theme="light"] .text-rose-300,
+html[data-theme="light"] .text-rose-200 {
+  color: #BE123C;
+}
+
+html[data-theme="light"] .bg-amber-950\/60,
+html[data-theme="light"] .bg-amber-950\/50,
+html[data-theme="light"] .bg-amber-950\/40,
+html[data-theme="light"] .bg-amber-950\/30,
+html[data-theme="light"] .hover\:bg-amber-950\/50:hover {
+  background-color: #FFFBEB;
+}
+html[data-theme="light"] .text-amber-300,
+html[data-theme="light"] .text-amber-200 {
+  color: #B45309;
+}
+
+html[data-theme="light"] .bg-emerald-950\/60,
+html[data-theme="light"] .bg-emerald-950\/50,
+html[data-theme="light"] .bg-emerald-950\/40,
+html[data-theme="light"] .bg-emerald-950\/30 {
+  background-color: #ECFDF5;
+}
+html[data-theme="light"] .text-emerald-300,
+html[data-theme="light"] .text-emerald-200 {
+  color: #047857;
+}
+
+html[data-theme="light"] .bg-sky-950\/60,
+html[data-theme="light"] .bg-sky-950\/50 {
+  background-color: #F0F9FF;
+}
+html[data-theme="light"] .text-sky-300 {
+  color: #0369A1;
+}
+
+/* Preserve crisp white text on solid accent buttons, dark banners, tooltips, and photo overlays */
+html[data-theme="light"] .bg-\[\#10B981\],
+html[data-theme="light"] .bg-\[\#059669\],
+html[data-theme="light"] .bg-\[\#047857\],
+html[data-theme="light"] .bg-\[\#10243A\],
+html[data-theme="light"] .bg-\[\#16324F\],
+html[data-theme="light"] .bg-\[\#1A3858\],
+html[data-theme="light"] .bg-rose-600,
+html[data-theme="light"] .bg-rose-700,
+html[data-theme="light"] .bg-emerald-600,
+html[data-theme="light"] [class*="from-[#059669]"] {
+  color: #FFFFFF;
+}
+
+html[data-theme="light"] .bg-\[\#10B981\] .text-white,
+html[data-theme="light"] .bg-\[\#059669\] .text-white,
+html[data-theme="light"] .bg-\[\#047857\] .text-white,
+html[data-theme="light"] .bg-\[\#10243A\] .text-white,
+html[data-theme="light"] .bg-\[\#16324F\] .text-white,
+html[data-theme="light"] .bg-rose-600 .text-white,
+html[data-theme="light"] .bg-emerald-600 .text-white,
+html[data-theme="light"] [class*="from-[#059669]"] .text-white,
+html[data-theme="light"] .bg-\[\#10243A\] .text-\[\#34D399\],
+html[data-theme="light"] .bg-\[\#10B981\]:hover,
+html[data-theme="light"] .bg-\[\#059669\]:hover,
+html[data-theme="light"] .bg-\[\#10243A\]:hover,
+html[data-theme="light"] .bg-rose-600:hover,
+html[data-theme="light"] .bg-emerald-600:hover {
+  color: #FFFFFF;
+}
+
+/* Keep photo overlays readable on Light Theme */
+html[data-theme="light"] [class*="bg-[#151F30]/90"] {
+  background-color: rgba(15, 23, 42, 0.88);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #FFFFFF;
+}
+
+html[data-theme="light"] [class*="bg-[#151F30]/90"] .text-white,
+html[data-theme="light"] [class*="bg-[#151F30]/90"] p {
+  color: #FFFFFF;
+}
+
+html[data-theme="light"] [class*="bg-[#151F30]/90"] .text-\[\#10B981\] {
+  color: #34D399;
 }
 
 .text-balance {

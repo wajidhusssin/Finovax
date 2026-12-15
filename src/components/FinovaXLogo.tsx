@@ -1,4 +1,7 @@
-import { FINOVAX_LOGO_PNG_DATA_URI } from '../assets/finovaxLogoPng';
+import {
+  FINOVAX_LOGO_LIGHT_PNG_DATA_URI,
+  FINOVAX_LOGO_PNG_DATA_URI,
+} from '../assets/finovaxLogoPng';
 
 interface FinovaXLogoProps {
   size?: 'sm' | 'md' | 'lg';
@@ -52,7 +55,14 @@ export function FinovaXLogo({
         alt="FinovaX — The Future of Financial Growth"
         width={180}
         height={60}
-        className={`${heightClass} w-auto object-contain`}
+        className={`finovax-logo-dark ${heightClass} w-auto object-contain`}
+      />
+      <img
+        src={FINOVAX_LOGO_LIGHT_PNG_DATA_URI}
+        alt="FinovaX — The Future of Financial Growth"
+        width={180}
+        height={60}
+        className={`finovax-logo-light ${heightClass} w-auto object-contain`}
       />
     </div>
   );

@@ -69,6 +69,7 @@ import {
 import { AffiliateNetworksSection } from '../components/dashboard/AffiliateNetworksSection';
 import { AIArticleAutopilotSection } from '../components/dashboard/AIArticleAutopilotSection';
 import { FinovaXLogo } from '../components/FinovaXLogo';
+import { ThemeToggleButton } from '../components/ThemeToggleButton';
 import {
   AIContentStudioSection,
   ContentManagerSection,
@@ -85,11 +86,14 @@ import {
   LinkTrackingSection,
   OwnerSettingsSection,
 } from '../components/dashboard/TrackingAndSystemSections';
+import { ThemeMode } from '../utils/theme';
 
 interface OwnerDashboardPageProps {
   session: DemoOwnerSession;
   onSignOut: () => void;
   onNavigatePublic: (page: PageSlug) => void;
+  theme: ThemeMode;
+  onToggleTheme: () => void;
 }
 
 const SIDEBAR_ITEMS: {
@@ -116,6 +120,8 @@ export function OwnerDashboardPage({
   session,
   onSignOut,
   onNavigatePublic,
+  theme,
+  onToggleTheme,
 }: OwnerDashboardPageProps) {
   const [activeSection, setActiveSection] = useState<DashboardSectionId>('overview');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -1223,6 +1229,8 @@ export function OwnerDashboardPage({
               </div>
             </div>
 
+            <ThemeToggleButton theme={theme} onToggle={onToggleTheme} />
+
             <button
               type="button"
               onClick={() => onNavigatePublic('home')}
@@ -1244,7 +1252,7 @@ export function OwnerDashboardPage({
         </header>
 
         {/* Section Content */}
-        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1320px] w-full mx-auto">
+        <main className="dashboard-workspace flex-1 p-4 sm:p-6 lg:p-8 max-w-[1320px] w-full mx-auto">
           {activeSection === 'overview' && (
             <DashboardOverview
               offers={offers}

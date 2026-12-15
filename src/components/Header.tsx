@@ -5,14 +5,24 @@ import { PageSlug } from '../types';
 import { getPathForPage } from '../utils/router';
 import { CategoryIcon } from './CategoryIcon';
 import { FinovaXLogo } from './FinovaXLogo';
+import { ThemeToggleButton } from './ThemeToggleButton';
+import { ThemeMode } from '../utils/theme';
 
 interface HeaderProps {
   currentPage: PageSlug;
   onNavigate: (page: PageSlug) => void;
   onCompareClick: () => void;
+  theme: ThemeMode;
+  onToggleTheme: () => void;
 }
 
-export function Header({ currentPage, onNavigate, onCompareClick }: HeaderProps) {
+export function Header({
+  currentPage,
+  onNavigate,
+  onCompareClick,
+  theme,
+  onToggleTheme,
+}: HeaderProps) {
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -188,8 +198,10 @@ export function Header({ currentPage, onNavigate, onCompareClick }: HeaderProps)
           </a>
         </nav>
 
-        {/* Zone 3: 1 Primary Action + Mobile Drawer Toggle */}
-        <div className="flex items-center gap-3 shrink-0">
+        {/* Zone 3: Theme Toggle + 1 Primary Action + Mobile Drawer Toggle */}
+        <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+          <ThemeToggleButton theme={theme} onToggle={onToggleTheme} />
+
           <button
             type="button"
             onClick={() => {

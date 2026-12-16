@@ -18,8 +18,11 @@ import type {
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const STORAGE_DIR = path.resolve(__dirname, '..', '..', 'server-data');
-const STORE_PATH = path.join(STORAGE_DIR, 'autopilot-store.json');
+const DEFAULT_STORE_PATH = path.resolve(__dirname, '..', '..', 'server-data', 'autopilot-store.json');
+const STORE_PATH = process.env.FINOVAX_AUTOPILOT_STORE_PATH?.trim()
+  ? path.resolve(process.env.FINOVAX_AUTOPILOT_STORE_PATH.trim())
+  : DEFAULT_STORE_PATH;
+const STORAGE_DIR = path.dirname(STORE_PATH);
 
 export const EXISTING_PUBLIC_ARTICLES_SEED: { title: string; slug: string; category: string }[] =
   getArchivedBaselineSeeds();

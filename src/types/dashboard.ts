@@ -45,6 +45,7 @@ export interface ManagedOffer {
   notes: string;
   isDemoSeed: boolean;
   updatedAt: string;
+  expiresAt?: string | null;
 }
 
 export type NetworkApplicationStatus =

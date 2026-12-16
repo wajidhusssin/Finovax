@@ -631,7 +631,7 @@ service cloud.firestore {
 
     match /publicArticles/{articleId} {
       allow get: if isValidId(articleId) && (isPublicFreshArticle(resource.data) || isOwnerAdmin());
-      allow list: if (isPublicListableArticle(resource.data) && request.query.limit is int && request.query.limit <= 30) || isOwnerAdmin();
+      allow list: if isOwnerAdmin();
       allow create: if isValidId(articleId)
         && isOwnerAdmin()
         && isValidPublicArticle(request.resource.data)

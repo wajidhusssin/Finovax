@@ -1,7 +1,12 @@
+import { useMemo, useState } from 'react';
 import {
+  Activity,
+  AlertTriangle,
   ArrowRight,
   BookOpen,
+  Bot,
   Briefcase,
+  Calendar,
   CheckCircle2,
   Clock,
   Database,
@@ -9,16 +14,33 @@ import {
   FileText,
   Info,
   MousePointerClick,
+  PauseCircle,
+  PlayCircle,
+  RefreshCw,
+  Rss,
+  ShieldAlert,
+  ShieldCheck,
+  Sparkles,
   Target,
+  X,
 } from 'lucide-react';
 import { DEMO_OVERVIEW_METRICS, DEMO_WEEKLY_PERFORMANCE } from '../../data/dashboardDemo';
+import { AutopilotOverviewResponse } from '../../services/autopilotService';
 import { DatabaseRuntimeStatus } from '../../services/database/databaseService';
 import {
   DashboardSectionId,
   ManagedArticleItem,
   ManagedOffer,
 } from '../../types/dashboard';
+import { isArticleFreshForPublicDisplay, getRemainingPublicDays } from '../../utils/articleFreshness';
+import {
+  AutopilotSubTab,
+  formatShortDateTime,
+  summarizeAffiliateOfferAlerts,
+  summarizeQualityAndValidation,
+} from '../../utils/dashboardAutopilotAlerts';
 import { CategoryOffersChart, DemoPerformanceChart } from './DashboardCharts';
+import { PublishConfirmDetails, PublishConfirmModal } from './PublishConfirmModal';
 
 interface DashboardOverviewProps {
   offers: ManagedOffer[];
@@ -26,6 +48,18 @@ interface DashboardOverviewProps {
   freshPublicCount?: number;
   archivedBaselineCount?: number;
   dbStatus: DatabaseRuntimeStatus;
+  autopilotOverview?: AutopilotOverviewResponse | null;
+  isLoadingAutopilot?: boolean;
+  autopilotError?: string | null;
+  autopilotNotice?: string | null;
+  isRunningAutopilotCycle?: boolean;
+  autopilotSettingsSaving?: boolean;
+  onDismissAutopilotError?: () => void;
+  onDismissAutopilotNotice?: () => void;
+  onToggleAutopilot?: () => Promise<void>;
+  onRunAutopilotCycle?: (discoverOnly: boolean) => Promise<void>;
+  onRefreshAutopilot?: () => Promise<void>;
+  onOpenAutopilotTab?: (tab: AutopilotSubTab) => void;
   onSelectSection: (section: DashboardSectionId) => void;
 }
 
@@ -35,8 +69,23 @@ export function DashboardOverview({
   freshPublicCount = 0,
   archivedBaselineCount = 6,
   dbStatus,
+  autopilotOverview = null,
+  isLoadingAutopilot = false,
+  autopilotError = null,
+  autopilotNotice = null,
+  isRunningAutopilotCycle = false,
+  autopilotSettingsSaving = false,
+  onDismissAutopilotError,
+  onDismissAutopilotNotice,
+  onToggleAutopilot,
+  onRunAutopilotCycle,
+  onRefreshAutopilot,
+  onOpenAutopilotTab,
   onSelectSection,
 }: DashboardOverviewProps) {
+  const [confirmAutoRunDetails, setConfirmAutoRunDetails] =
+    useState<PublishConfirmDetails | null>(null);
+
   const totalOffers = offers.length;
   const activeOffers = offers.filter((o) => o.status === 'Active').length;
 
@@ -48,6 +97,75 @@ export function DashboardOverview({
   const offerNote = dbStatus.canPersistToCloud
     ? 'Firestore affiliateOffers'
     : 'Local browser storage';
+
+  const offerAlerts = useMemo(
+    () => summarizeAffiliateOfferAlerts(offers, autopilotOverview),
+    [offers, autopilotOverview]
+  );
+
+  const qualitySummary = useMemo(
+    () => summarizeQualityAndValidation(autopilotOverview),
+    [autopilotOverview]
+  );
+
+  const weeklyUsed =
+    autopilotOverview?.weeklyAiQuota?.aiPublishedCount ??
+    autopilotOverview?.metrics.publishedThisWeek ??
+    0;
+  const weeklyLimit =
+    autopilotOverview?.weeklyAiQuota?.limit ??
+    autopilotOverview?.settings.weeklyPublishLimit ??
+    3;
+  const weeklyRemaining = Math.max(0, weeklyLimit - weeklyUsed);
+  const weeklyPercent = Math.min(100, Math.round((weeklyUsed / Math.max(1, weeklyLimit)) * 100));
+  const quotaExhausted = weeklyUsed >= weeklyLimit;
+
+  const recentPublishedHistory = useMemo(
+    () =>
+      (autopilotOverview?.drafts || [])
+        .filter((d) => d.status === 'Published')
+        .sort((a, b) => (b.publishedAt || b.updatedAt).localeCompare(a.publishedAt || a.updatedAt))
+        .slice(0, 4),
+    [autopilotOverview]
+  );
+
+  const recentExecutionLogs = useMemo(
+    () => (autopilotOverview?.logs || []).slice(0, 4),
+    [autopilotOverview]
+  );
+
+  const handleRequestRunAutopilot = () => {
+    if (!onRunAutopilotCycle || !autopilotOverview) return;
+    const mode = autopilotOverview.settings.mode;
+    const isAutoPublish = mode === 'Controlled Auto-Publish';
+    setConfirmAutoRunDetails({
+      actionEyebrow: 'Confirm Manual AI Autopilot Run',
+      title: `Trigger AI Autopilot Cycle (${mode})`,
+      categoryLabel: 'All 8 FinovaX Financial Categories',
+      sourceLabel: `${mode} Pipeline`,
+      willConsumeAiQuota: false,
+      quotaNote: isAutoPublish
+        ? quotaExhausted
+          ? '(Quota full — new drafts held for approval)'
+          : '(Auto-publishes only if 85+ & under cap)'
+        : '(Holds new drafts for owner review)',
+      weeklyAiUsed: weeklyUsed,
+      weeklyAiLimit: weeklyLimit,
+      warnings: isAutoPublish
+        ? [
+            `Controlled Auto-Publish is enabled. Qualifying drafts scoring ${autopilotOverview.settings.minQualityScore}/100+ with zero blocking issues may publish live automatically up to your ${weeklyLimit}/week quota (${weeklyRemaining} remaining).`,
+          ]
+        : [
+            `${mode} mode is active. This run will scan enabled U.S. regulatory feeds and draft queued topics into "${
+              mode === 'Manual' ? 'Draft' : 'Awaiting Approval'
+            }" — nothing will go live without explicit owner publishing approval.`,
+          ],
+      windowNote:
+        'Published articles appear publicly on the FinovaX Blog for a strict 10-day window and then move automatically to your private owner archive.',
+      confirmLabel: 'Confirm & Run Autopilot',
+      isLoading: isRunningAutopilotCycle,
+    });
+  };
 
   const kpiCards = [
     {
@@ -61,7 +179,7 @@ export function DashboardOverview({
     {
       label: 'Active Offers',
       value: String(activeOffers),
-      note: `${totalOffers - activeOffers} inactive`,
+      note: `${totalOffers - activeOffers} inactive / paused`,
       badge: offerBadge,
       isDemo: false,
       icon: CheckCircle2,
@@ -69,7 +187,7 @@ export function DashboardOverview({
     {
       label: 'Total Articles',
       value: String(totalArticles),
-      note: `${localDrafts.length} drafts · ${archivedBaselineCount} private baseline`,
+      note: `${localDrafts.length} workspace · ${archivedBaselineCount} private baseline`,
       badge: 'Archive + Drafts',
       isDemo: false,
       icon: FileText,
@@ -77,7 +195,7 @@ export function DashboardOverview({
     {
       label: 'Published Articles',
       value: String(publishedArticles),
-      note: 'Visible on public Blog (10-day policy)',
+      note: 'Live on public Blog (10-day window)',
       badge: '10-Day Live',
       isDemo: false,
       icon: BookOpen,
@@ -151,6 +269,398 @@ export function DashboardOverview({
         </button>
       </div>
 
+      {/* Autopilot Feedback Alerts */}
+      {autopilotError && (
+        <div
+          role="alert"
+          className="rounded-xl bg-rose-50 border border-rose-200 px-4 py-3 flex items-start justify-between gap-3 text-xs sm:text-sm text-rose-800"
+        >
+          <span className="inline-flex items-start gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>{autopilotError}</span>
+          </span>
+          {onDismissAutopilotError && (
+            <button
+              type="button"
+              onClick={onDismissAutopilotError}
+              aria-label="Dismiss autopilot error"
+              className="hover:opacity-80 cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      )}
+
+      {autopilotNotice && (
+        <div
+          role="status"
+          className="rounded-xl bg-[#059669]/[0.08] border border-[#059669]/30 px-4 py-3 flex items-center justify-between gap-3 text-xs sm:text-sm text-[#10243A]"
+        >
+          <span className="inline-flex items-center gap-2 font-medium">
+            <CheckCircle2 className="w-4 h-4 text-[#059669] shrink-0" aria-hidden="true" />
+            <span>{autopilotNotice}</span>
+          </span>
+          {onDismissAutopilotNotice && (
+            <button
+              type="button"
+              onClick={onDismissAutopilotNotice}
+              aria-label="Dismiss autopilot notice"
+              className="text-slate-500 hover:text-[#10243A] cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* AI Autopilot Status, Weekly Quota (3/week) & Quick Controls */}
+      <div className="fintech-card p-5 sm:p-6 space-y-5">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4 border-b border-slate-200/80 pb-4">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="inline-flex items-center gap-1.5 font-bold text-[#059669]">
+                <Bot className="w-4 h-4" aria-hidden="true" />
+                <span>AI Article Autopilot</span>
+              </span>
+              <span className="text-slate-400" aria-hidden="true">·</span>
+              <span
+                className={`px-2 py-0.5 rounded-md font-semibold ${
+                  autopilotOverview?.settings.automationEnabled
+                    ? 'bg-[#059669]/12 text-[#059669]'
+                    : 'bg-amber-50 text-amber-800 border border-amber-200'
+                }`}
+              >
+                {isLoadingAutopilot && !autopilotOverview
+                  ? 'Checking Status...'
+                  : autopilotOverview?.settings.automationEnabled
+                  ? 'Schedule Active'
+                  : 'Schedule Paused'}
+              </span>
+              <span className="text-slate-400" aria-hidden="true">·</span>
+              <span
+                className={`px-2 py-0.5 rounded-md font-semibold ${
+                  autopilotOverview?.aiConfigured
+                    ? 'bg-[#059669]/12 text-[#059669]'
+                    : 'bg-amber-50 text-amber-800 border border-amber-200'
+                }`}
+              >
+                {autopilotOverview?.aiConfigured ? 'Gemini Writer Ready' : 'GEMINI_API_KEY Missing'}
+              </span>
+              <span className="text-slate-400" aria-hidden="true">·</span>
+              <span className="font-semibold text-[#10243A]">
+                Mode: {autopilotOverview?.settings.mode || 'Approval'}
+              </span>
+            </div>
+
+            <p className="text-xs sm:text-sm text-slate-600">
+              {autopilotOverview?.settings.lastRunMessage ||
+                'Automated U.S. financial source monitoring, duplicate screening, and YMYL quality validation (Mon/Wed/Fri 9:00 AM ET).'}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onToggleAutopilot && autopilotOverview && (
+              <button
+                type="button"
+                disabled={autopilotSettingsSaving}
+                onClick={() => void onToggleAutopilot()}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 ${
+                  autopilotOverview.settings.automationEnabled
+                    ? 'border-amber-200 bg-amber-50 text-amber-800 hover:opacity-90'
+                    : 'border-[#059669]/30 bg-[#059669]/10 text-[#059669] hover:bg-[#059669]/20'
+                }`}
+              >
+                {autopilotOverview.settings.automationEnabled ? (
+                  <>
+                    <PauseCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Pause Autopilot</span>
+                  </>
+                ) : (
+                  <>
+                    <PlayCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Resume Autopilot</span>
+                  </>
+                )}
+              </button>
+            )}
+
+            {onRunAutopilotCycle && (
+              <>
+                <button
+                  type="button"
+                  disabled={isRunningAutopilotCycle || !autopilotOverview}
+                  onClick={() => void onRunAutopilotCycle(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:border-[#059669] text-xs font-semibold text-[#10243A] cursor-pointer whitespace-nowrap disabled:opacity-50"
+                >
+                  <Rss className="w-3.5 h-3.5 text-[#059669]" aria-hidden="true" />
+                  <span>{isRunningAutopilotCycle ? 'Running...' : 'Scan Feeds'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isRunningAutopilotCycle || !autopilotOverview}
+                  onClick={handleRequestRunAutopilot}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#059669] hover:bg-[#047857] text-white text-xs font-semibold cursor-pointer whitespace-nowrap disabled:opacity-50 shadow-xs"
+                >
+                  <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>{isRunningAutopilotCycle ? 'Running Cycle...' : 'Trigger Run Now'}</span>
+                </button>
+              </>
+            )}
+
+            {onRefreshAutopilot && (
+              <button
+                type="button"
+                onClick={() => void onRefreshAutopilot()}
+                aria-label="Refresh autopilot metrics"
+                title="Refresh Autopilot Metrics"
+                className="p-2 rounded-xl border border-slate-200 text-slate-600 hover:text-[#059669] hover:border-[#059669] cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Autopilot Operational Strip */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          {/* Next Scheduled Run */}
+          <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 space-y-1.5">
+            <div className="flex items-center justify-between text-xs text-slate-500 font-semibold">
+              <span>Next Scheduled Run</span>
+              <Calendar className="w-4 h-4 text-[#059669]" aria-hidden="true" />
+            </div>
+            <p className="font-display text-base font-bold text-[#10243A] tabular-nums">
+              {!autopilotOverview
+                ? 'Loading...'
+                : autopilotOverview.settings.automationEnabled
+                ? formatShortDateTime(
+                    autopilotOverview.nextScheduledSlot?.scheduledAtIso ||
+                      autopilotOverview.metrics.nextScheduledRun
+                  )
+                : 'Scheduler Paused'}
+            </p>
+            <p className="text-[11px] text-slate-500">
+              {autopilotOverview?.nextScheduledSlot?.slotKey
+                ? `Slot ${autopilotOverview.nextScheduledSlot.slotKey} · `
+                : 'Mon/Wed/Fri 9:00 AM ET · '}
+              Last run: {formatShortDateTime(autopilotOverview?.metrics.lastAutomationRun)}
+            </p>
+          </div>
+
+          {/* Weekly Publishing Quota (3/week) */}
+          <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 space-y-2">
+            <div className="flex items-center justify-between text-xs text-slate-500 font-semibold">
+              <span>Weekly AI Quota (Max {weeklyLimit}/wk)</span>
+              <ShieldCheck className="w-4 h-4 text-[#059669]" aria-hidden="true" />
+            </div>
+            <div className="flex items-baseline justify-between gap-2">
+              <p className="font-display text-lg font-extrabold text-[#10243A] tabular-nums">
+                {weeklyUsed} / {weeklyLimit} published
+              </p>
+              <span
+                className={`text-[11px] font-semibold tabular-nums ${
+                  quotaExhausted ? 'text-amber-700' : 'text-[#059669]'
+                }`}
+              >
+                {quotaExhausted ? 'Quota full' : `${weeklyRemaining} left`}
+              </span>
+            </div>
+            <div
+              className="w-full h-1.5 rounded-full bg-slate-200 overflow-hidden"
+              role="progressbar"
+              aria-valuenow={weeklyUsed}
+              aria-valuemin={0}
+              aria-valuemax={weeklyLimit}
+              aria-label="Weekly AI publishing quota progress"
+            >
+              <div
+                className={`h-full rounded-full transition-all ${
+                  quotaExhausted ? 'bg-amber-500' : 'bg-[#059669]'
+                }`}
+                style={{ width: `${weeklyPercent}%` }}
+              />
+            </div>
+            <p className="text-[11px] text-slate-500">
+              {autopilotOverview?.weeklyAiQuota?.isoWeekKey || 'Current ISO Week'} · Manual articles exempt
+            </p>
+          </div>
+
+          {/* Research Queue & Approval Queue */}
+          <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 space-y-1.5">
+            <div className="flex items-center justify-between text-xs text-slate-500 font-semibold">
+              <span>Research &amp; Approval Queue</span>
+              <Activity className="w-4 h-4 text-[#059669]" aria-hidden="true" />
+            </div>
+            <p className="font-display text-base font-bold text-[#10243A] tabular-nums">
+              {autopilotOverview?.metrics.awaitingApproval ?? 0} awaiting ·{' '}
+              {autopilotOverview?.metrics.newTopicsDiscovered ?? 0} queued
+            </p>
+            <div className="flex items-center gap-3 text-[11px] pt-0.5">
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenAutopilotTab
+                    ? onOpenAutopilotTab('drafts')
+                    : onSelectSection('ai-article-autopilot')
+                }
+                className="font-semibold text-[#059669] hover:underline cursor-pointer"
+              >
+                Review Drafts
+              </button>
+              <span className="text-slate-400" aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenAutopilotTab
+                    ? onOpenAutopilotTab('research')
+                    : onSelectSection('ai-article-autopilot')
+                }
+                className="font-semibold text-[#059669] hover:underline cursor-pointer"
+              >
+                Research Queue
+              </button>
+            </div>
+          </div>
+
+          {/* AI Quality Score & Validation Health */}
+          <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-4 space-y-1.5">
+            <div className="flex items-center justify-between text-xs text-slate-500 font-semibold">
+              <span>AI Content Quality Gate</span>
+              <ShieldAlert
+                className={`w-4 h-4 ${
+                  qualitySummary.totalAlertCount > 0 ? 'text-amber-700' : 'text-[#059669]'
+                }`}
+                aria-hidden="true"
+              />
+            </div>
+            <p className="font-display text-base font-bold text-[#10243A] tabular-nums">
+              {qualitySummary.averageScore !== null
+                ? `${qualitySummary.averageScore}/100 avg`
+                : 'No drafts yet'}
+            </p>
+            <p className="text-[11px] text-slate-500 tabular-nums">
+              {qualitySummary.passingDraftsCount}/{qualitySummary.totalDrafts} passed (min{' '}
+              {autopilotOverview?.settings.minQualityScore ?? 85}) ·{' '}
+              <span
+                className={
+                  qualitySummary.totalAlertCount > 0
+                    ? 'font-semibold text-amber-700'
+                    : 'text-[#059669]'
+                }
+              >
+                {qualitySummary.totalAlertCount} validation alert(s)
+              </span>
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Actionable Validation & Affiliate Offer Alerts */}
+      {(qualitySummary.totalAlertCount > 0 || offerAlerts.totalAttentionCount > 0) && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {qualitySummary.totalAlertCount > 0 && (
+            <div
+              role="alert"
+              className="fintech-card border-rose-200 bg-rose-50 p-5 space-y-3 text-xs sm:text-sm text-rose-800"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <ShieldAlert className="w-5 h-5 shrink-0 mt-0.5" aria-hidden="true" />
+                  <div className="space-y-1">
+                    <p className="font-display font-bold text-[#10243A]">
+                      Failed Validation &amp; Quality Alerts ({qualitySummary.totalAlertCount})
+                    </p>
+                    <p className="text-xs">
+                      {qualitySummary.failingDrafts.length} draft(s) failed the Quality Gate,{' '}
+                      {qualitySummary.failedResearchItems.length} research item(s) failed, and{' '}
+                      {qualitySummary.errorSources.length} source feed(s) reported errors.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenAutopilotTab
+                      ? onOpenAutopilotTab('drafts')
+                      : onSelectSection('ai-article-autopilot')
+                  }
+                  className="px-3 py-1.5 rounded-lg bg-[#10243A] text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Inspect &amp; Fix
+                </button>
+              </div>
+              {qualitySummary.failingDrafts.length > 0 && (
+                <ul className="space-y-1 text-xs pl-7 list-disc">
+                  {qualitySummary.failingDrafts.slice(0, 3).map((draft) => (
+                    <li key={draft.id}>
+                      <span className="font-semibold">{draft.title}</span> — Score{' '}
+                      <span className="tabular-nums font-semibold">
+                        {draft.qualityCheck.overallScore}/100
+                      </span>
+                      {draft.qualityCheck.blockingIssues[0]
+                        ? ` (${draft.qualityCheck.blockingIssues[0]})`
+                        : ''}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
+          {offerAlerts.totalAttentionCount > 0 && (
+            <div
+              role="status"
+              className="fintech-card border-amber-200 bg-amber-50 p-5 space-y-3 text-xs sm:text-sm text-amber-800"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" aria-hidden="true" />
+                  <div className="space-y-1">
+                    <p className="font-display font-bold text-[#10243A]">
+                      Affiliate Offers Status &amp; Expiry Alerts ({offerAlerts.totalAttentionCount})
+                    </p>
+                    <p className="text-xs">
+                      {offerAlerts.inactiveOffers.length} catalog offer(s) paused/inactive ·{' '}
+                      {offerAlerts.expiredOrPausedDrafts.length} article offer(s) expired or paused (CTA suppressed) ·{' '}
+                      {offerAlerts.expiringSoonDrafts.length} expiring within 3 days.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onSelectSection('manage-offers')}
+                  className="px-3 py-1.5 rounded-lg bg-[#10243A] text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Manage Offers
+                </button>
+              </div>
+              {(offerAlerts.expiredOrPausedDrafts.length > 0 ||
+                offerAlerts.expiringSoonDrafts.length > 0) && (
+                <ul className="space-y-1 text-xs pl-7 list-disc">
+                  {offerAlerts.expiredOrPausedDrafts.slice(0, 2).map((item) => (
+                    <li key={item.draft.id}>
+                      <span className="font-semibold">
+                        {item.draft.offerMeta?.providerName} · {item.draft.offerMeta?.productName}
+                      </span>{' '}
+                      — {item.reason === 'expired' ? 'Expired' : 'Paused'} (public CTA suppressed)
+                    </li>
+                  ))}
+                  {offerAlerts.expiringSoonDrafts.slice(0, 2).map((item) => (
+                    <li key={item.draft.id}>
+                      <span className="font-semibold">
+                        {item.draft.offerMeta?.providerName} · {item.draft.offerMeta?.productName}
+                      </span>{' '}
+                      — Expires in {item.daysUntilExpiry}d ({item.expiresAt?.slice(0, 10)})
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* 8 KPI Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         {kpiCards.map((card) => {
@@ -193,6 +703,135 @@ export function DashboardOverview({
             </div>
           );
         })}
+      </div>
+
+      {/* Publishing History & Latest Execution Logs */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="lg:col-span-6 fintech-card overflow-hidden">
+          <div className="px-6 py-4 border-b border-slate-200/80 flex items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-base font-bold text-[#10243A]">
+                Publishing History &amp; 10-Day Live Status
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                {autopilotOverview?.metrics.freshPublicCount ?? publishedArticles} live publicly ·{' '}
+                {autopilotOverview?.metrics.expiredHiddenCount ?? 0} private archive
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                onOpenAutopilotTab
+                  ? onOpenAutopilotTab('calendar')
+                  : onSelectSection('ai-article-autopilot')
+              }
+              className="text-xs font-semibold text-[#059669] hover:underline cursor-pointer whitespace-nowrap"
+            >
+              Open History
+            </button>
+          </div>
+
+          {recentPublishedHistory.length === 0 ? (
+            <div className="p-6 text-xs sm:text-sm text-slate-500">
+              No Autopilot or Manual Publisher history recorded yet. Approve a draft or use Manual Publisher to publish live for 10 days.
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {recentPublishedHistory.map((item) => {
+                const fresh = isArticleFreshForPublicDisplay(item.publishedAt);
+                const daysLeft = getRemainingPublicDays(item.publishedAt);
+                return (
+                  <div
+                    key={item.id}
+                    className="px-6 py-3.5 flex items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="text-sm font-semibold text-[#10243A] truncate">
+                        {item.title}
+                      </p>
+                      <p className="text-xs text-slate-500 tabular-nums">
+                        {item.categoryLabel} ·{' '}
+                        {item.sourceType === 'manual' ? 'Manual' : 'AI'} · Score{' '}
+                        {item.qualityCheck.overallScore}/100 · Published{' '}
+                        {formatShortDateTime(item.publishedAt)}
+                      </p>
+                    </div>
+                    <span
+                      className={`px-2.5 py-0.5 rounded-md text-[11px] font-semibold whitespace-nowrap shrink-0 tabular-nums ${
+                        fresh
+                          ? 'bg-[#10B981]/12 text-[#059669]'
+                          : 'bg-slate-100 text-slate-600'
+                      }`}
+                    >
+                      {fresh ? `${daysLeft}d live` : 'Archived (>10d)'}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <div className="lg:col-span-6 fintech-card overflow-hidden">
+          <div className="px-6 py-4 border-b border-slate-200/80 flex items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-base font-bold text-[#10243A]">
+                Recent Execution Logs
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Scheduled &amp; manual pipeline activity, sources checked, and error flags
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                onOpenAutopilotTab
+                  ? onOpenAutopilotTab('settings-logs')
+                  : onSelectSection('ai-article-autopilot')
+              }
+              className="text-xs font-semibold text-[#059669] hover:underline cursor-pointer whitespace-nowrap"
+            >
+              View All Logs
+            </button>
+          </div>
+
+          {recentExecutionLogs.length === 0 ? (
+            <div className="p-6 text-xs sm:text-sm text-slate-500">
+              No pipeline execution logs yet. Click &ldquo;Scan Feeds&rdquo; or &ldquo;Trigger Run Now&rdquo; above to log a run.
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {recentExecutionLogs.map((log) => (
+                <div key={log.id} className="px-6 py-3.5 space-y-1 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`px-2 py-0.5 rounded-md font-semibold uppercase text-[10px] ${
+                          log.status === 'success'
+                            ? 'bg-[#10B981]/12 text-[#059669]'
+                            : log.status === 'partial'
+                            ? 'bg-amber-50 text-amber-800'
+                            : log.status === 'failed'
+                            ? 'bg-rose-50 text-rose-800'
+                            : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        {log.status}
+                      </span>
+                      <span className="font-semibold text-[#10243A] capitalize">
+                        {log.trigger}
+                      </span>
+                    </div>
+                    <span className="text-slate-500 tabular-nums">
+                      {formatShortDateTime(log.finishedAt)}
+                    </span>
+                  </div>
+                  <p className="text-slate-600 line-clamp-1">{log.message}</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Charts Grid */}
@@ -278,6 +917,17 @@ export function DashboardOverview({
           </div>
         )}
       </div>
+
+      <PublishConfirmModal
+        details={confirmAutoRunDetails}
+        onCancel={() => setConfirmAutoRunDetails(null)}
+        onConfirm={() => {
+          setConfirmAutoRunDetails(null);
+          if (onRunAutopilotCycle) {
+            void onRunAutopilotCycle(false);
+          }
+        }}
+      />
     </div>
   );
 }

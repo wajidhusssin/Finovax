@@ -17,6 +17,7 @@ import {
   Plus,
   RefreshCw,
   Rss,
+  Search,
   Settings,
   ShieldAlert,
   ShieldCheck,
@@ -31,10 +32,10 @@ import {
   AutopilotSource,
   FinancialCategoryLabel,
   PublishingMode,
+  ResearchQueueItem,
   SourceFeedType,
   createAutopilotSource,
   createManualArticleRequest,
-  deleteAutopilotDraftRequest,
   deleteAutopilotSource,
   fetchAutopilotOverview,
   generateDraftForResearchItem,
@@ -55,16 +56,15 @@ import {
   getRemainingPublicDays,
   isArticleFreshForPublicDisplay,
 } from '../../utils/articleFreshness';
+import {
+  AutopilotSubTab,
+  getOfferExpiryStatus,
+  summarizeAffiliateOfferAlerts,
+  summarizeQualityAndValidation,
+} from '../../utils/dashboardAutopilotAlerts';
+import { PublishConfirmDetails, PublishConfirmModal } from './PublishConfirmModal';
 
-type AutopilotTab =
-  | 'overview'
-  | 'offer-builder'
-  | 'manual-publisher'
-  | 'sources'
-  | 'research'
-  | 'drafts'
-  | 'calendar'
-  | 'settings-logs';
+type AutopilotTab = AutopilotSubTab;
 
 const FINANCIAL_CATEGORIES: FinancialCategoryLabel[] = [
   'Personal Loans',
@@ -94,6 +94,10 @@ interface AIArticleAutopilotSectionProps {
   preselectedOfferForBuilder?: ManagedOffer | null;
   onClearPreselectedOffer?: () => void;
   dbStatus: DatabaseRuntimeStatus;
+  sharedOverview?: AutopilotOverviewResponse | null;
+  requestedTab?: AutopilotSubTab | null;
+  onClearRequestedTab?: () => void;
+  onRefreshSharedOverview?: () => Promise<void>;
   onSyncDraftToBlogManager: (
     draft: AutopilotArticleDraft,
     publishImmediately: boolean
@@ -120,13 +124,17 @@ export function AIArticleAutopilotSection({
   preselectedOfferForBuilder = null,
   onClearPreselectedOffer,
   dbStatus,
+  sharedOverview = null,
+  requestedTab = null,
+  onClearRequestedTab,
+  onRefreshSharedOverview,
   onSyncDraftToBlogManager,
   onNavigatePublic,
   onSelectBlogManager,
 }: AIArticleAutopilotSectionProps) {
-  const [activeTab, setActiveTab] = useState<AutopilotTab>('overview');
-  const [overview, setOverview] = useState<AutopilotOverviewResponse | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState<AutopilotTab>(requestedTab || 'overview');
+  const [overview, setOverview] = useState<AutopilotOverviewResponse | null>(sharedOverview);
+  const [isLoading, setIsLoading] = useState(!sharedOverview);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [isRunningCycle, setIsRunningCycle] = useState(false);
@@ -181,6 +189,7 @@ export function AIArticleAutopilotSection({
   const [editScheduledFor, setEditScheduledFor] = useState('');
   const [editOfferExpiresAt, setEditOfferExpiresAt] = useState('');
   const [editOfferCtaLabel, setEditOfferCtaLabel] = useState('');
+  const [editError, setEditError] = useState<string | null>(null);
   const [isSavingDraft, setIsSavingDraft] = useState(false);
 
   // Inspect Quality Gate Modal
@@ -189,21 +198,78 @@ export function AIArticleAutopilotSection({
   // Local settings form state
   const [settingsSaving, setSettingsSaving] = useState(false);
 
+  // Filters & Publish Confirmation State
+  const [researchSearch, setResearchSearch] = useState('');
+  const [researchStatusFilter, setResearchStatusFilter] = useState<
+    'all' | ResearchQueueItem['status']
+  >('all');
+  const [draftSearch, setDraftSearch] = useState('');
+  const [draftStatusFilter, setDraftStatusFilter] = useState<
+    'all' | AutopilotArticleDraft['status']
+  >('all');
+  const [draftQualityFilter, setDraftQualityFilter] = useState<'all' | 'failing' | 'passing'>(
+    'all'
+  );
+  const [historyFilter, setHistoryFilter] = useState<'all' | 'live' | 'archived'>('all');
+  const [logStatusFilter, setLogStatusFilter] = useState<
+    'all' | 'success' | 'partial' | 'failed' | 'skipped'
+  >('all');
+
+  type PendingPublishAction =
+    | { type: 'draft'; draft: AutopilotArticleDraft; ownerOverride: boolean }
+    | { type: 'manual' }
+    | { type: 'auto-run' };
+  const [pendingPublish, setPendingPublish] = useState<PendingPublishAction | null>(null);
+
+  useEffect(() => {
+    if (sharedOverview) {
+      setOverview(sharedOverview);
+      setIsLoading(false);
+    }
+  }, [sharedOverview]);
+
+  useEffect(() => {
+    if (requestedTab) {
+      setActiveTab(requestedTab);
+      onClearRequestedTab?.();
+    }
+  }, [requestedTab, onClearRequestedTab]);
+
   const loadData = useCallback(async () => {
     setErrorMsg(null);
     try {
       const data = await fetchAutopilotOverview();
       setOverview(data);
+      if (onRefreshSharedOverview) {
+        await onRefreshSharedOverview();
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to load AI Article Autopilot.');
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [onRefreshSharedOverview]);
 
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    if (!editingDraft && !inspectingDraft && !previewExpiredArticle) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (editingDraft && !isSavingDraft) {
+        setEditingDraft(null);
+        setEditError(null);
+      } else if (inspectingDraft) {
+        setInspectingDraft(null);
+      } else if (previewExpiredArticle) {
+        setPreviewExpiredArticle(null);
+      }
+    };
+    document.addEventListener('keydown', handleKey);
+    return () => document.removeEventListener('keydown', handleKey);
+  }, [editingDraft, inspectingDraft, previewExpiredArticle, isSavingDraft]);
 
   // Pre-fill Affiliate Offer Article Builder when launched from Manage Offers
   useEffect(() => {
@@ -483,6 +549,7 @@ export function AIArticleAutopilotSection({
   };
 
   const openEditModal = (draft: AutopilotArticleDraft) => {
+    setEditError(null);
     setEditingDraft(draft);
     setEditTitle(draft.title);
     setEditSeoTitle(draft.seoTitle);
@@ -498,6 +565,11 @@ export function AIArticleAutopilotSection({
   const handleSaveDraftEdit = async (e: FormEvent) => {
     e.preventDefault();
     if (!editingDraft) return;
+    setEditError(null);
+    if (editTitle.trim().length < 10) {
+      setEditError('Article title must be at least 10 characters.');
+      return;
+    }
     setIsSavingDraft(true);
     setErrorMsg(null);
     try {
@@ -523,10 +595,13 @@ export function AIArticleAutopilotSection({
       });
       await onSyncDraftToBlogManager(res.draft, res.draft.status === 'Published');
       setEditingDraft(null);
+      setEditError(null);
       await loadData();
       setStatusNotice(`Saved edits to "${res.draft.title}" and re-ran Quality Gate.`);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to save draft edits.');
+      const message = err instanceof Error ? err.message : 'Unable to save draft edits.';
+      setEditError(message);
+      setErrorMsg(message);
     } finally {
       setIsSavingDraft(false);
     }
@@ -584,15 +659,19 @@ export function AIArticleAutopilotSection({
     }
   };
 
-  const handleDeleteDraft = async (draft: AutopilotArticleDraft) => {
+  const handleSetDraftStatus = async (
+    draft: AutopilotArticleDraft,
+    nextStatus: 'Draft' | 'Awaiting Approval' | 'Rejected'
+  ) => {
     setBusyItemId(draft.id);
     setErrorMsg(null);
+    setStatusNotice(null);
     try {
-      await deleteAutopilotDraftRequest(draft.id);
+      await updateAutopilotDraft(draft.id, { status: nextStatus });
       await loadData();
-      setStatusNotice(`Deleted Autopilot draft "${draft.title}".`);
+      setStatusNotice(`Updated "${draft.title}" status to ${nextStatus} (historical record preserved).`);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to delete draft.');
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to update draft status.');
     } finally {
       setBusyItemId(null);
     }
@@ -618,9 +697,224 @@ export function AIArticleAutopilotSection({
   );
 
   const scheduledOrPendingDrafts = useMemo(
-    () => (overview?.drafts || []).filter((d) => d.status !== 'Published'),
+    () => (overview?.drafts || []).filter((d) => d.status !== 'Published' && d.status !== 'Rejected'),
     [overview]
   );
+
+  const qualitySummary = useMemo(() => summarizeQualityAndValidation(overview), [overview]);
+  const offerAlerts = useMemo(
+    () => summarizeAffiliateOfferAlerts(offers, overview),
+    [offers, overview]
+  );
+
+  const weeklyUsed =
+    overview?.weeklyAiQuota?.aiPublishedCount ?? overview?.metrics.publishedThisWeek ?? 0;
+  const weeklyLimit =
+    overview?.weeklyAiQuota?.limit ?? overview?.settings.weeklyPublishLimit ?? 3;
+  const weeklyRemaining = Math.max(0, weeklyLimit - weeklyUsed);
+  const weeklyPercent = Math.min(100, Math.round((weeklyUsed / Math.max(1, weeklyLimit)) * 100));
+  const quotaExhausted = weeklyUsed >= weeklyLimit;
+
+  const filteredResearchQueue = useMemo(() => {
+    const items = overview?.researchQueue || [];
+    const q = researchSearch.trim().toLowerCase();
+    return items.filter((item) => {
+      const matchesStatus =
+        researchStatusFilter === 'all' || item.status === researchStatusFilter;
+      const matchesQuery =
+        !q ||
+        item.headline.toLowerCase().includes(q) ||
+        item.sourceOrg.toLowerCase().includes(q) ||
+        item.suggestedCategory.toLowerCase().includes(q);
+      return matchesStatus && matchesQuery;
+    });
+  }, [overview, researchSearch, researchStatusFilter]);
+
+  const filteredDrafts = useMemo(() => {
+    const drafts = overview?.drafts || [];
+    const minScore = overview?.settings.minQualityScore || 85;
+    const q = draftSearch.trim().toLowerCase();
+    return drafts.filter((draft) => {
+      const matchesStatus =
+        draftStatusFilter === 'all' || draft.status === draftStatusFilter;
+      const isFailing =
+        !draft.qualityCheck.passed ||
+        draft.qualityCheck.blockingIssues.length > 0 ||
+        draft.qualityCheck.overallScore < minScore;
+      const matchesQuality =
+        draftQualityFilter === 'all' ||
+        (draftQualityFilter === 'failing' ? isFailing : !isFailing);
+      const matchesQuery =
+        !q ||
+        draft.title.toLowerCase().includes(q) ||
+        draft.categoryLabel.toLowerCase().includes(q) ||
+        draft.slug.toLowerCase().includes(q);
+      return matchesStatus && matchesQuality && matchesQuery;
+    });
+  }, [overview, draftSearch, draftStatusFilter, draftQualityFilter]);
+
+  const filteredPublishedHistory = useMemo(() => {
+    return publishedDrafts.filter((art) => {
+      const fresh = isArticleFreshForPublicDisplay(art.publishedAt);
+      if (historyFilter === 'live') return fresh;
+      if (historyFilter === 'archived') return !fresh;
+      return true;
+    });
+  }, [publishedDrafts, historyFilter]);
+
+  const filteredLogs = useMemo(() => {
+    const logs = overview?.logs || [];
+    if (logStatusFilter === 'all') return logs;
+    return logs.filter((l) => l.status === logStatusFilter);
+  }, [overview, logStatusFilter]);
+
+  const requestManualPublishConfirmation = () => {
+    setErrorMsg(null);
+    if (manualTitle.trim().length < 10) {
+      setErrorMsg('Please enter an article title of at least 10 characters before publishing.');
+      return;
+    }
+    if (manualExcerpt.trim().length < 20) {
+      setErrorMsg('Please enter an excerpt / meta summary of at least 20 characters before publishing.');
+      return;
+    }
+    if (manualBody.trim().length < 120) {
+      setErrorMsg('Please enter a full article body of at least 120 characters before publishing.');
+      return;
+    }
+    setPendingPublish({ type: 'manual' });
+  };
+
+  const handleRequestCycleRun = () => {
+    if (!overview) return;
+    setPendingPublish({ type: 'auto-run' });
+  };
+
+  const pendingPublishModalDetails: PublishConfirmDetails | null = useMemo(() => {
+    if (!pendingPublish) return null;
+
+    if (pendingPublish.type === 'auto-run') {
+      const mode = overview?.settings.mode || 'Approval';
+      const isAutoPublish = mode === 'Controlled Auto-Publish';
+      return {
+        actionEyebrow: 'Confirm Manual AI Autopilot Run',
+        title: `Run AI Autopilot Pipeline (${mode})`,
+        categoryLabel: 'All 8 FinovaX Categories',
+        sourceLabel: `${mode} Pipeline`,
+        willConsumeAiQuota: false,
+        quotaNote: isAutoPublish
+          ? quotaExhausted
+            ? '(Quota full — new drafts held for approval)'
+            : '(Auto-publishes only if 85+ & under cap)'
+          : '(Holds new drafts for owner review)',
+        weeklyAiUsed: weeklyUsed,
+        weeklyAiLimit: weeklyLimit,
+        warnings: isAutoPublish
+          ? [
+              `Controlled Auto-Publish is active. Qualifying drafts scoring ${overview?.settings.minQualityScore ?? 85}/100+ with zero blocking issues can auto-publish up to ${weeklyLimit}/week (${weeklyRemaining} remaining).`,
+            ]
+          : [
+              `${mode} mode is active. Discovered items will generate into "${
+                mode === 'Manual' ? 'Draft' : 'Awaiting Approval'
+              }" and will stay private until you explicitly approve and publish.`,
+            ],
+        windowNote:
+          'Any published article appears publicly on the FinovaX Blog for 10 days before automatically moving to your private archive.',
+        confirmLabel: 'Confirm & Run Autopilot',
+        isLoading: isRunningCycle,
+      };
+    }
+
+    if (pendingPublish.type === 'manual') {
+      const generatedSlug =
+        manualSlug.trim() ||
+        manualTitle
+          .trim()
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-|-$/g, '') ||
+        'manual-article';
+      return {
+        title: manualTitle.trim(),
+        categoryLabel: manualCategory,
+        slug: generatedSlug,
+        sourceLabel: 'Manual Owner Article (Exempt from AI Quota)',
+        willConsumeAiQuota: false,
+        weeklyAiUsed: weeklyUsed,
+        weeklyAiLimit: weeklyLimit,
+        windowNote:
+          'This manual owner article will go live on the public FinovaX Blog immediately for 10 days, then move automatically to your private archive without counting against the 3/week AI limit.',
+        confirmLabel: 'Confirm & Publish Live Now',
+        isLoading: isSavingManualArticle,
+      };
+    }
+
+    const d = pendingPublish.draft;
+    const minScore = overview?.settings.minQualityScore ?? 85;
+    const isManualSource = d.sourceType === 'manual';
+    const expiryStatus = getOfferExpiryStatus(d, overview?.pausedOfferIds || []);
+    const offerWarning =
+      d.offerMeta && (expiryStatus.isPaused || expiryStatus.isExpired)
+        ? `Linked affiliate offer (${d.offerMeta.providerName}) is currently ${
+            expiryStatus.isExpired ? 'expired' : 'paused'
+          } — its public affiliate CTA link will remain suppressed until renewed/unpaused.`
+        : null;
+
+    return {
+      title: d.title,
+      categoryLabel: d.categoryLabel,
+      slug: d.slug,
+      sourceLabel: isManualSource
+        ? 'Manual Owner Article (Exempt from AI Quota)'
+        : d.offerMeta
+        ? 'Affiliate Offer SEO Article (Counts toward AI Quota)'
+        : 'AI Autopilot Article (Counts toward AI Quota)',
+      willConsumeAiQuota: !isManualSource,
+      weeklyAiUsed: weeklyUsed,
+      weeklyAiLimit: weeklyLimit,
+      qualityScore: d.qualityCheck.overallScore,
+      minQualityScore: minScore,
+      riskLevel: d.qualityCheck.riskLevel,
+      blockingIssues: d.qualityCheck.blockingIssues,
+      blockPublishOnQuality:
+        !isManualSource &&
+        (d.qualityCheck.blockingIssues.length > 0 || d.qualityCheck.overallScore < minScore),
+      warnings: d.qualityCheck.warnings,
+      offerSummary: d.offerMeta
+        ? `${d.offerMeta.providerName} — ${d.offerMeta.productName} · FTC Disclosure attached`
+        : null,
+      offerWarning,
+      windowNote:
+        'Publishing makes this article visible on the public FinovaX Blog for 10 days, after which it automatically transitions to your private owner archive.',
+      isLoading: busyItemId === d.id,
+    };
+  }, [
+    pendingPublish,
+    quotaExhausted,
+    weeklyUsed,
+    weeklyLimit,
+    weeklyRemaining,
+    overview,
+    isRunningCycle,
+    manualTitle,
+    manualCategory,
+    manualSlug,
+    isSavingManualArticle,
+    busyItemId,
+  ]);
+
+  const executePendingPublish = async () => {
+    if (!pendingPublish) return;
+    const action = pendingPublish;
+    setPendingPublish(null);
+    if (action.type === 'auto-run') {
+      await handleRunCycle(false);
+    } else if (action.type === 'manual') {
+      await handleSubmitManualArticle(true);
+    } else {
+      await handlePublishDraft(action.draft, action.ownerOverride);
+    }
+  };
 
   if (isLoading && !overview) {
     return (
@@ -643,6 +937,16 @@ export function AIArticleAutopilotSection({
             <span className="text-[#94A3B8]">·</span>
             <span
               className={`text-xs font-semibold px-2.5 py-0.5 rounded-md border ${
+                overview?.settings.automationEnabled
+                  ? 'border-[#10B981]/40 bg-[#10B981]/15 text-[#10B981]'
+                  : 'border-amber-500/40 bg-amber-950/40 text-amber-300'
+              }`}
+            >
+              {overview?.settings.automationEnabled ? 'Schedule Active' : 'Schedule Paused'}
+            </span>
+            <span className="text-[#94A3B8]">·</span>
+            <span
+              className={`text-xs font-semibold px-2.5 py-0.5 rounded-md border ${
                 overview?.aiConfigured
                   ? 'border-[#10B981]/40 bg-[#10B981]/15 text-[#10B981]'
                   : 'border-amber-500/40 bg-amber-950/40 text-amber-300'
@@ -653,6 +957,19 @@ export function AIArticleAutopilotSection({
             <span className="text-[#94A3B8]">·</span>
             <span className="text-xs font-semibold text-slate-300">
               Mode: <span className="text-white">{overview?.settings.mode || 'Approval'}</span>
+            </span>
+            <span className="text-[#94A3B8]">·</span>
+            <span className="text-xs text-[#94A3B8] tabular-nums">
+              Next Run:{' '}
+              <span className="text-white font-semibold">
+                {overview?.settings.automationEnabled
+                  ? formatDateTimeShort(
+                      overview?.nextScheduledSlot?.scheduledAtIso ||
+                        overview?.metrics.nextScheduledRun ||
+                        null
+                    )
+                  : 'Paused'}
+              </span>
             </span>
           </div>
           <p className="text-xs sm:text-sm text-[#94A3B8]">
@@ -675,7 +992,7 @@ export function AIArticleAutopilotSection({
           <button
             type="button"
             disabled={isRunningCycle}
-            onClick={() => void handleRunCycle(false)}
+            onClick={handleRequestCycleRun}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#10B981] hover:bg-[#059669] text-white text-xs font-semibold disabled:opacity-50 cursor-pointer shadow-xs"
           >
             <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
@@ -820,13 +1137,44 @@ export function AIArticleAutopilotSection({
       {activeTab === 'overview' && overview && (
         <div className="space-y-6">
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+            <div className="fintech-card p-5 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-[#94A3B8]">Weekly AI Quota</span>
+                <ShieldCheck className="w-4 h-4 text-[#10B981]" aria-hidden="true" />
+              </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <p className="font-display text-2xl font-extrabold text-white tabular-nums">
+                  {weeklyUsed} / {weeklyLimit}
+                </p>
+                <span
+                  className={`text-xs font-semibold tabular-nums ${
+                    quotaExhausted ? 'text-amber-300' : 'text-[#10B981]'
+                  }`}
+                >
+                  {quotaExhausted ? 'Quota full' : `${weeklyRemaining} left`}
+                </span>
+              </div>
+              <div
+                className="w-full h-1.5 rounded-full bg-[#1C293B] overflow-hidden"
+                role="progressbar"
+                aria-valuenow={weeklyUsed}
+                aria-valuemin={0}
+                aria-valuemax={weeklyLimit}
+                aria-label="Weekly AI publishing quota"
+              >
+                <div
+                  className={`h-full rounded-full ${
+                    quotaExhausted ? 'bg-amber-400' : 'bg-[#10B981]'
+                  }`}
+                  style={{ width: `${weeklyPercent}%` }}
+                />
+              </div>
+              <p className="text-[11px] text-[#94A3B8]">
+                {overview.weeklyAiQuota?.isoWeekKey || 'Current week'} · Mon/Wed/Fri 9 AM ET (Manual exempt)
+              </p>
+            </div>
+
             {[
-              {
-                label: 'Weekly AI Quota',
-                value: `${overview.weeklyAiQuota?.aiPublishedCount ?? overview.metrics.publishedThisWeek} / ${overview.weeklyAiQuota?.limit ?? 3}`,
-                sub: `${overview.weeklyAiQuota?.isoWeekKey || 'Current week'} · Mon/Wed/Fri 9 AM ET`,
-                icon: ShieldCheck,
-              },
               {
                 label: '10-Day Public Window',
                 value: `${overview.metrics.freshPublicCount ?? publishedDrafts.length} Live`,
@@ -834,9 +1182,12 @@ export function AIArticleAutopilotSection({
                 icon: Clock,
               },
               {
-                label: 'Drafts & Approval Queue',
-                value: `${overview.metrics.draftsGenerated}`,
-                sub: `${overview.metrics.awaitingApproval} awaiting owner approval (Min 85/100)`,
+                label: 'Drafts & Quality Gate',
+                value:
+                  qualitySummary.averageScore !== null
+                    ? `${qualitySummary.averageScore}/100 avg`
+                    : `${overview.metrics.draftsGenerated} Drafts`,
+                sub: `${overview.metrics.awaitingApproval} awaiting approval · ${qualitySummary.totalAlertCount} alert(s)`,
                 icon: FileText,
               },
               {
@@ -1309,7 +1660,7 @@ export function AIArticleAutopilotSection({
                 <button
                   type="button"
                   disabled={isSavingManualArticle}
-                  onClick={() => void handleSubmitManualArticle(true)}
+                  onClick={requestManualPublishConfirmation}
                   className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#10B981] hover:bg-[#059669] disabled:opacity-50 text-white text-xs sm:text-sm font-semibold cursor-pointer shadow-xs"
                 >
                   <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
@@ -1557,16 +1908,87 @@ export function AIArticleAutopilotSection({
             </button>
           </div>
 
-          {overview.researchQueue.length === 0 ? (
+          <div className="fintech-card p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="relative flex-1 max-w-md">
+              <Search
+                className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={researchSearch}
+                onChange={(e) => setResearchSearch(e.target.value)}
+                placeholder="Search headline, source agency, or category..."
+                aria-label="Search research queue"
+                className="w-full pl-10 pr-4 py-2 rounded-lg text-xs sm:text-sm"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: 'all', label: `All (${overview.researchQueue.length})` },
+                  {
+                    id: 'queued',
+                    label: `Queued (${overview.researchQueue.filter((r) => r.status === 'queued').length})`,
+                  },
+                  {
+                    id: 'drafted',
+                    label: `Drafted (${overview.researchQueue.filter((r) => r.status === 'drafted').length})`,
+                  },
+                  {
+                    id: 'duplicate-skipped',
+                    label: `Duplicates (${overview.researchQueue.filter((r) => r.status === 'duplicate-skipped').length})`,
+                  },
+                  {
+                    id: 'failed',
+                    label: `Failed (${overview.researchQueue.filter((r) => r.status === 'failed').length})`,
+                  },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setResearchStatusFilter(opt.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors tabular-nums ${
+                    researchStatusFilter === opt.id
+                      ? 'bg-[#10B981] text-white'
+                      : 'bg-[#1C293B] border border-[#263449] text-[#94A3B8] hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {filteredResearchQueue.length === 0 ? (
             <div className="fintech-card p-8 text-center space-y-3">
               <p className="text-sm text-[#94A3B8]">
-                Research queue is currently empty. Click &ldquo;Refresh Queue from Feeds&rdquo; to scan CFPB, Federal Reserve, FDIC, FTC, SEC, NCUA, and U.S. Treasury feeds.
+                {overview.researchQueue.length === 0
+                  ? 'Research queue is currently empty. Click "Refresh Queue from Feeds" to scan CFPB, Federal Reserve, FDIC, FTC, SEC, NCUA, and U.S. Treasury feeds.'
+                  : 'No research queue items match the active filter.'}
               </p>
+              {overview.researchQueue.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setResearchSearch('');
+                    setResearchStatusFilter('all');
+                  }}
+                  className="px-4 py-2 rounded-lg border border-[#263449] bg-[#1C293B] hover:border-[#10B981] text-xs font-semibold text-white cursor-pointer"
+                >
+                  Clear Queue Filters
+                </button>
+              )}
             </div>
           ) : (
             <div className="space-y-3">
-              {overview.researchQueue.map((item) => {
+              {filteredResearchQueue.map((item) => {
                 const busy = busyItemId === item.id;
+                const linkedDraft = item.draftId
+                  ? overview.drafts.find((d) => d.id === item.draftId)
+                  : undefined;
                 return (
                   <div
                     key={item.id}
@@ -1578,7 +2000,7 @@ export function AIArticleAutopilotSection({
                         <span className="text-[#94A3B8]">·</span>
                         <span className="text-slate-300">{item.sourceOrg}</span>
                         <span className="text-[#94A3B8]">·</span>
-                        <span className="text-[#94A3B8]">{item.publishedAt.slice(0, 10)}</span>
+                        <span className="text-[#94A3B8] tabular-nums">{item.publishedAt.slice(0, 10)}</span>
                         <span
                           className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
                             item.status === 'drafted'
@@ -1593,7 +2015,7 @@ export function AIArticleAutopilotSection({
                           {item.status}
                         </span>
                         {item.similarityScore > 0 && (
-                          <span className="text-[11px] text-[#94A3B8]">
+                          <span className="text-[11px] text-[#94A3B8] tabular-nums">
                             Similarity: {(item.similarityScore * 100).toFixed(0)}%
                           </span>
                         )}
@@ -1612,7 +2034,7 @@ export function AIArticleAutopilotSection({
                       )}
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
                       <a
                         href={item.sourceUrl}
                         target="_blank"
@@ -1623,6 +2045,22 @@ export function AIArticleAutopilotSection({
                         <ExternalLink className="w-3 h-3" aria-hidden="true" />
                       </a>
 
+                      {linkedDraft && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDraftSearch(linkedDraft.title);
+                            setDraftStatusFilter('all');
+                            setDraftQualityFilter('all');
+                            setActiveTab('drafts');
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[#10B981]/50 text-xs font-semibold text-[#10B981] hover:bg-[#10B981]/10 cursor-pointer"
+                        >
+                          <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>View Draft</span>
+                        </button>
+                      )}
+
                       {item.status !== 'drafted' && (
                         <button
                           type="button"
@@ -1631,7 +2069,15 @@ export function AIArticleAutopilotSection({
                           className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
                         >
                           <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>{busy ? 'Writing with AI...' : 'Research & Draft'}</span>
+                          <span>
+                            {busy
+                              ? 'Writing with AI...'
+                              : item.status === 'failed'
+                              ? 'Retry Draft'
+                              : item.status === 'duplicate-skipped'
+                              ? 'Override & Draft'
+                              : 'Research & Draft'}
+                          </span>
                         </button>
                       )}
                     </div>
@@ -1664,14 +2110,197 @@ export function AIArticleAutopilotSection({
             </button>
           </div>
 
-          {overview.drafts.length === 0 ? (
-            <div className="fintech-card p-8 text-center text-sm text-[#94A3B8]">
-              No AI-generated drafts yet. Select a topic in the Research Queue or run the AI Autopilot cycle.
+          {quotaExhausted && (
+            <div
+              role="status"
+              className="rounded-xl border border-amber-500/40 bg-amber-950/35 px-4 py-3 flex items-start gap-2.5 text-xs text-amber-200"
+            >
+              <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                Weekly AI publishing quota is reached ({weeklyUsed}/{weeklyLimit} for{' '}
+                {overview.weeklyAiQuota?.isoWeekKey || 'this week'}). Further AI drafts remain safely queued until the next ISO week; Manual Publisher remains exempt.
+              </span>
+            </div>
+          )}
+
+          {qualitySummary.failingDrafts.length > 0 && (
+            <div
+              role="alert"
+              className="rounded-xl border border-rose-500/40 bg-rose-950/40 p-4 space-y-2.5 text-xs text-rose-200"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-2 font-semibold text-rose-300">
+                  <ShieldAlert className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    Failed Quality &amp; Validation Alerts ({qualitySummary.failingDrafts.length})
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setDraftQualityFilter('failing')}
+                  className="underline font-semibold text-white cursor-pointer"
+                >
+                  Filter Failing Drafts
+                </button>
+              </div>
+              <div className="space-y-1.5">
+                {qualitySummary.failingDrafts.slice(0, 3).map((d) => (
+                  <div
+                    key={d.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#151F30]/80 border border-rose-500/25 px-3 py-2"
+                  >
+                    <span className="text-white truncate">
+                      {d.title}{' '}
+                      <span className="text-rose-300 font-semibold tabular-nums">
+                        ({d.qualityCheck.overallScore}/100)
+                      </span>
+                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setInspectingDraft(d)}
+                        className="text-xs font-semibold text-[#10B981] hover:underline cursor-pointer"
+                      >
+                        Safety Audit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(d)}
+                        className="text-xs font-semibold text-white hover:underline cursor-pointer"
+                      >
+                        Edit &amp; Fix
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {(offerAlerts.expiredOrPausedDrafts.length > 0 ||
+            offerAlerts.expiringSoonDrafts.length > 0) && (
+            <div
+              role="status"
+              className="rounded-xl border border-amber-500/40 bg-amber-950/35 p-4 space-y-2 text-xs text-amber-200"
+            >
+              <div className="flex items-center gap-2 font-semibold text-amber-300">
+                <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>
+                  Affiliate Offer Expiry &amp; Paused CTA Alerts (
+                  {offerAlerts.expiredOrPausedDrafts.length + offerAlerts.expiringSoonDrafts.length})
+                </span>
+              </div>
+              <ul className="space-y-1">
+                {offerAlerts.expiredOrPausedDrafts.map((item) => (
+                  <li key={item.draft.id} className="flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      <strong className="text-white">{item.draft.offerMeta?.providerName}</strong> ({item.draft.title}) —{' '}
+                      {item.reason === 'expired' ? 'Offer expired' : 'Offer paused'} · Public CTA suppressed
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(item.draft)}
+                      className="text-[#10B981] font-semibold hover:underline cursor-pointer shrink-0"
+                    >
+                      Update Expiry
+                    </button>
+                  </li>
+                ))}
+                {offerAlerts.expiringSoonDrafts.map((item) => (
+                  <li key={item.draft.id} className="flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      <strong className="text-white">{item.draft.offerMeta?.providerName}</strong> ({item.draft.title}) — expires in{' '}
+                      {item.daysUntilExpiry}d ({item.expiresAt?.slice(0, 10)})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => openEditModal(item.draft)}
+                      className="text-[#10B981] font-semibold hover:underline cursor-pointer shrink-0"
+                    >
+                      Renew Date
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {/* Draft Filters */}
+          <div className="fintech-card p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+            <div className="relative flex-1 max-w-md">
+              <Search
+                className="w-4 h-4 text-[#94A3B8] absolute left-3.5 top-1/2 -translate-y-1/2"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={draftSearch}
+                onChange={(e) => setDraftSearch(e.target.value)}
+                placeholder="Search draft title, category, or slug..."
+                aria-label="Search generated drafts"
+                className="w-full pl-10 pr-4 py-2 rounded-lg text-xs sm:text-sm"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {(
+                ['all', 'Awaiting Approval', 'Draft', 'Published', 'Rejected'] as const
+              ).map((statusOpt) => (
+                <button
+                  key={statusOpt}
+                  type="button"
+                  onClick={() => setDraftStatusFilter(statusOpt)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
+                    draftStatusFilter === statusOpt
+                      ? 'bg-[#10B981] text-white'
+                      : 'bg-[#1C293B] border border-[#263449] text-[#94A3B8] hover:text-white'
+                  }`}
+                >
+                  {statusOpt === 'all' ? `All (${overview.drafts.length})` : statusOpt}
+                </button>
+              ))}
+
+              <select
+                aria-label="Filter drafts by quality status"
+                value={draftQualityFilter}
+                onChange={(e) =>
+                  setDraftQualityFilter(e.target.value as 'all' | 'failing' | 'passing')
+                }
+                className="px-3 py-1.5 rounded-lg text-xs"
+              >
+                <option value="all">All Quality Scores</option>
+                <option value="failing">Failed / Needs Fix</option>
+                <option value="passing">Passed Quality Gate</option>
+              </select>
+            </div>
+          </div>
+
+          {filteredDrafts.length === 0 ? (
+            <div className="fintech-card p-8 text-center space-y-3 text-sm text-[#94A3B8]">
+              <p>
+                {overview.drafts.length === 0
+                  ? 'No AI-generated drafts yet. Select a topic in the Research Queue or run the AI Autopilot cycle.'
+                  : 'No drafts match your active search or filters.'}
+              </p>
+              {overview.drafts.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraftSearch('');
+                    setDraftStatusFilter('all');
+                    setDraftQualityFilter('all');
+                  }}
+                  className="px-4 py-2 rounded-lg border border-[#263449] bg-[#1C293B] hover:border-[#10B981] text-xs font-semibold text-white cursor-pointer"
+                >
+                  Clear Draft Filters
+                </button>
+              )}
             </div>
           ) : (
             <div className="space-y-4">
-              {overview.drafts.map((draft) => {
+              {filteredDrafts.map((draft) => {
                 const busy = busyItemId === draft.id;
+                const offerExpiry = getOfferExpiryStatus(draft, overview.pausedOfferIds || []);
                 return (
                   <div key={draft.id} className="fintech-card p-5 sm:p-6 space-y-4">
                     <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
@@ -1694,6 +2323,8 @@ export function AIArticleAutopilotSection({
                                 ? 'bg-[#10B981]/20 text-[#10B981]'
                                 : draft.status === 'Awaiting Approval'
                                 ? 'bg-amber-950/60 text-amber-300'
+                                : draft.status === 'Rejected'
+                                ? 'bg-rose-950/60 text-rose-300'
                                 : 'bg-[#1C293B] text-slate-200'
                             }`}
                           >
@@ -1701,7 +2332,7 @@ export function AIArticleAutopilotSection({
                           </span>
                           {draft.status === 'Published' && draft.publishedAt && (
                             <span
-                              className={`px-2 py-0.5 rounded text-[11px] font-semibold ${
+                              className={`px-2 py-0.5 rounded text-[11px] font-semibold tabular-nums ${
                                 isArticleFreshForPublicDisplay(draft.publishedAt)
                                   ? 'bg-[#10B981]/15 text-[#10B981]'
                                   : 'bg-slate-800 text-slate-300'
@@ -1713,7 +2344,7 @@ export function AIArticleAutopilotSection({
                             </span>
                           )}
                           <span
-                            className={`px-2 py-0.5 rounded font-semibold ${
+                            className={`px-2 py-0.5 rounded font-semibold tabular-nums ${
                               draft.qualityCheck.passed
                                 ? 'bg-[#10B981]/15 text-[#10B981]'
                                 : 'bg-rose-950/60 text-rose-300'
@@ -1762,21 +2393,53 @@ export function AIArticleAutopilotSection({
                           <span>Sync Blog Manager</span>
                         </button>
 
-                        {draft.status !== 'Published' ? (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() =>
-                              void handlePublishDraft(
-                                draft,
-                                draft.qualityCheck.blockingIssues.length > 0
-                              )
-                            }
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>{busy ? 'Publishing...' : 'Approve & Publish'}</span>
-                          </button>
+                        {draft.status === 'Rejected' ? (
+                          <>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleSetDraftStatus(draft, 'Awaiting Approval')}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#10B981]/50 bg-[#10B981]/15 hover:bg-[#10B981]/25 disabled:opacity-50 text-[#10B981] text-xs font-semibold cursor-pointer"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Restore to Approval</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleSetDraftStatus(draft, 'Draft')}
+                              className="px-3 py-2 rounded-lg border border-[#263449] bg-[#1C293B] hover:border-[#10B981] disabled:opacity-50 text-slate-200 text-xs font-semibold cursor-pointer"
+                            >
+                              Restore Draft
+                            </button>
+                          </>
+                        ) : draft.status !== 'Published' ? (
+                          <>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                setPendingPublish({
+                                  type: 'draft',
+                                  draft,
+                                  ownerOverride: false,
+                                })
+                              }
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-50 text-white text-xs font-semibold cursor-pointer"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>{busy ? 'Publishing...' : 'Approve & Publish'}</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => void handleSetDraftStatus(draft, 'Rejected')}
+                              className="px-3 py-2 rounded-lg border border-rose-500/40 bg-rose-950/30 hover:bg-rose-950/50 disabled:opacity-50 text-rose-200 text-xs font-semibold cursor-pointer"
+                            >
+                              Reject
+                            </button>
+                          </>
                         ) : isArticleFreshForPublicDisplay(draft.publishedAt) ? (
                           <button
                             type="button"
@@ -1795,17 +2458,6 @@ export function AIArticleAutopilotSection({
                             <span>Private Archive View</span>
                           </button>
                         )}
-
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void handleDeleteDraft(draft)}
-                          aria-label={`Archive protection status for ${draft.title}`}
-                          title="Historical articles are preserved permanently"
-                          className="p-2 rounded-lg text-slate-500 hover:text-slate-300 cursor-pointer"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
                       </div>
                     </div>
 
@@ -1815,7 +2467,7 @@ export function AIArticleAutopilotSection({
                           <span className="font-semibold text-[#10B981]">
                             Affiliate Partner: {draft.offerMeta.providerName} · {draft.offerMeta.productName}
                           </span>
-                          <span className="text-[#94A3B8]">
+                          <span className="text-[#94A3B8] tabular-nums">
                             CTA: &ldquo;{draft.offerMeta.ctaLabel}&rdquo;
                             {draft.offerMeta.offerExpiresAt
                               ? ` · Expires ${draft.offerMeta.offerExpiresAt.slice(0, 10)}`
@@ -1823,11 +2475,14 @@ export function AIArticleAutopilotSection({
                           </span>
                         </div>
                         <p className="text-[#94A3B8]">{draft.offerMeta.disclosureText}</p>
-                        {(draft.offerMeta.offerExpiredOrPaused ||
-                          (draft.offerMeta.linkedOfferId &&
-                            overview.pausedOfferIds?.includes(draft.offerMeta.linkedOfferId))) && (
+                        {(offerExpiry.isPaused || offerExpiry.isExpired) && (
                           <p className="text-amber-300 font-semibold">
-                            Offer is paused or expired — public tracking CTA will stay suppressed until renewed or unpaused.
+                            Offer is {offerExpiry.isExpired ? 'expired' : 'paused'} — public tracking CTA will stay suppressed until renewed or unpaused.
+                          </p>
+                        )}
+                        {offerExpiry.isExpiringSoon && !offerExpiry.isPaused && (
+                          <p className="text-amber-300 font-semibold">
+                            Expiring in {offerExpiry.daysUntilExpiry} day(s) — renew offer expiry before CTA tracking link suspends.
                           </p>
                         )}
                       </div>
@@ -1901,18 +2556,48 @@ export function AIArticleAutopilotSection({
           </div>
 
           <div className="fintech-card overflow-hidden">
-            <div className="px-6 py-4 border-b border-[#263449]">
+            <div className="px-6 py-4 border-b border-[#263449] flex flex-wrap items-center justify-between gap-3">
               <h2 className="font-display text-base font-bold text-white">
-                Published Article History &amp; Private Archive ({publishedDrafts.length})
+                Published Article History &amp; Private Archive ({filteredPublishedHistory.length})
               </h2>
+              <div className="flex items-center gap-1.5">
+                {(
+                  [
+                    { id: 'all', label: `All (${publishedDrafts.length})` },
+                    {
+                      id: 'live',
+                      label: `Public Live (${publishedDrafts.filter((d) => isArticleFreshForPublicDisplay(d.publishedAt)).length})`,
+                    },
+                    {
+                      id: 'archived',
+                      label: `Private Archive (${publishedDrafts.filter((d) => !isArticleFreshForPublicDisplay(d.publishedAt)).length})`,
+                    },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setHistoryFilter(opt.id)}
+                    className={`px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer tabular-nums ${
+                      historyFilter === opt.id
+                        ? 'bg-[#10B981] text-white'
+                        : 'bg-[#1C293B] border border-[#263449] text-[#94A3B8] hover:text-white'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             </div>
-            {publishedDrafts.length === 0 ? (
+            {filteredPublishedHistory.length === 0 ? (
               <div className="p-8 text-center text-sm text-[#94A3B8]">
-                No published articles yet. Approve an AI draft or publish via Manual Publisher.
+                {publishedDrafts.length === 0
+                  ? 'No published articles yet. Approve an AI draft or publish via Manual Publisher.'
+                  : 'No published articles match the selected window filter.'}
               </div>
             ) : (
               <div className="divide-y divide-[#263449]">
-                {publishedDrafts.map((art) => {
+                {filteredPublishedHistory.map((art) => {
                   const fresh = isArticleFreshForPublicDisplay(art.publishedAt);
                   return (
                     <div
@@ -1927,10 +2612,16 @@ export function AIArticleAutopilotSection({
                             {art.sourceType === 'manual' ? 'Manual Owner Article' : 'AI Article'}
                           </span>
                           <span>·</span>
-                          <span>Published {formatDateTimeShort(art.publishedAt)}</span>
+                          <span className="tabular-nums">
+                            Quality {art.qualityCheck.overallScore}/100
+                          </span>
+                          <span>·</span>
+                          <span className="tabular-nums">
+                            Published {formatDateTimeShort(art.publishedAt)}
+                          </span>
                           <span>·</span>
                           <span
-                            className={`px-2 py-0.5 rounded font-semibold ${
+                            className={`px-2 py-0.5 rounded font-semibold tabular-nums ${
                               fresh
                                 ? 'bg-[#10B981]/15 text-[#10B981]'
                                 : 'bg-slate-800 text-slate-300'
@@ -2156,19 +2847,44 @@ export function AIArticleAutopilotSection({
           </div>
 
           <div className="fintech-card overflow-hidden">
-            <div className="px-6 py-4 border-b border-[#263449]">
+            <div className="px-6 py-4 border-b border-[#263449] flex flex-wrap items-center justify-between gap-3">
               <h2 className="font-display text-base font-bold text-white">
-                Automation Execution Logs
+                Automation Execution Logs ({filteredLogs.length})
               </h2>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(['all', 'success', 'partial', 'failed', 'skipped'] as const).map((statusOpt) => (
+                  <button
+                    key={statusOpt}
+                    type="button"
+                    onClick={() => setLogStatusFilter(statusOpt)}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-semibold capitalize cursor-pointer ${
+                      logStatusFilter === statusOpt
+                        ? 'bg-[#10B981] text-white'
+                        : 'bg-[#1C293B] border border-[#263449] text-[#94A3B8] hover:text-white'
+                    }`}
+                  >
+                    {statusOpt}
+                  </button>
+                ))}
+              </div>
             </div>
-            {overview.logs.length === 0 ? (
-              <div className="p-8 text-center text-sm text-[#94A3B8]">
-                No execution logs recorded yet.
+            {filteredLogs.length === 0 ? (
+              <div className="p-8 text-center space-y-3 text-sm text-[#94A3B8]">
+                <p>No execution logs match the selected filter.</p>
+                {overview.logs.length > 0 && logStatusFilter !== 'all' && (
+                  <button
+                    type="button"
+                    onClick={() => setLogStatusFilter('all')}
+                    className="px-4 py-2 rounded-lg border border-[#263449] bg-[#1C293B] hover:border-[#10B981] text-xs font-semibold text-white cursor-pointer"
+                  >
+                    Show All Logs
+                  </button>
+                )}
               </div>
             ) : (
               <div className="divide-y divide-[#263449]">
-                {overview.logs.map((log) => (
-                  <div key={log.id} className="p-5 space-y-1.5 text-xs">
+                {filteredLogs.map((log) => (
+                  <div key={log.id} className="p-5 space-y-2 text-xs">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <span
@@ -2186,11 +2902,32 @@ export function AIArticleAutopilotSection({
                         </span>
                         <span className="font-semibold text-white">Trigger: {log.trigger}</span>
                       </div>
-                      <span className="text-[#94A3B8]">
+                      <span className="text-[#94A3B8] tabular-nums">
                         {formatDateTimeShort(log.startedAt)} → {formatDateTimeShort(log.finishedAt)}
                       </span>
                     </div>
                     <p className="text-slate-200">{log.message}</p>
+                    <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#94A3B8] tabular-nums">
+                      <span>Sources checked: {log.sourcesChecked}</span>
+                      <span>·</span>
+                      <span>Topics: {log.topicsDiscovered}</span>
+                      <span>·</span>
+                      <span>Drafts: {log.draftsGenerated}</span>
+                      <span>·</span>
+                      <span>Auto-published: {log.autoPublishedCount}</span>
+                      {typeof log.manualPublishedCount === 'number' && (
+                        <>
+                          <span>·</span>
+                          <span>Manual: {log.manualPublishedCount}</span>
+                        </>
+                      )}
+                      <span>·</span>
+                      <span>Dups skipped: {log.duplicatesSkipped}</span>
+                      <span>·</span>
+                      <span className={log.failedJobsCount > 0 ? 'text-rose-300 font-semibold' : ''}>
+                        Failed: {log.failedJobsCount}
+                      </span>
+                    </div>
                     {log.errors.length > 0 && (
                       <ul className="list-disc list-inside text-rose-300 space-y-0.5 pt-1">
                         {log.errors.map((err, i) => (
@@ -2211,6 +2948,7 @@ export function AIArticleAutopilotSection({
         <div
           role="dialog"
           aria-modal="true"
+          aria-labelledby="quality-gate-modal-title"
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0B1220]/80 backdrop-blur-xs"
           onClick={() => setInspectingDraft(null)}
         >
@@ -2223,12 +2961,16 @@ export function AIArticleAutopilotSection({
                 <p className="text-xs font-semibold text-[#10B981]">
                   Fact-Checking &amp; Financial Safety Gate
                 </p>
-                <h2 className="font-display text-lg font-bold text-white mt-0.5">
+                <h2
+                  id="quality-gate-modal-title"
+                  className="font-display text-lg font-bold text-white mt-0.5"
+                >
                   {inspectingDraft.title}
                 </h2>
               </div>
               <button
                 type="button"
+                aria-label="Close safety audit modal"
                 onClick={() => setInspectingDraft(null)}
                 className="p-2 rounded-lg border border-[#263449] text-slate-300 hover:text-white cursor-pointer"
               >
@@ -2236,10 +2978,10 @@ export function AIArticleAutopilotSection({
               </button>
             </div>
 
-            <div className="rounded-xl bg-[#1C293B] border border-[#263449] p-4 flex items-center justify-between">
+            <div className="rounded-xl bg-[#1C293B] border border-[#263449] p-4 flex items-center justify-between gap-4">
               <div>
                 <p className="text-xs text-[#94A3B8]">Overall Audit Score</p>
-                <p className="font-display text-2xl font-extrabold text-white">
+                <p className="font-display text-2xl font-extrabold text-white tabular-nums">
                   {inspectingDraft.qualityCheck.overallScore} / 100
                 </p>
               </div>
@@ -2250,6 +2992,31 @@ export function AIArticleAutopilotSection({
                 <p className="text-[#94A3B8]">{inspectingDraft.qualityCheck.summary}</p>
               </div>
             </div>
+
+            {inspectingDraft.qualityCheck.blockingIssues.length > 0 && (
+              <div
+                role="alert"
+                className="rounded-xl border border-rose-500/40 bg-rose-950/40 p-4 space-y-1.5 text-xs text-rose-200"
+              >
+                <p className="font-semibold text-rose-300">Blocking Validation Issues</p>
+                <ul className="list-disc list-inside space-y-1">
+                  {inspectingDraft.qualityCheck.blockingIssues.map((issue, idx) => (
+                    <li key={idx}>{issue}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {inspectingDraft.qualityCheck.warnings.length > 0 && (
+              <div className="rounded-xl border border-amber-500/40 bg-amber-950/35 p-4 space-y-1.5 text-xs text-amber-200">
+                <p className="font-semibold text-amber-300">Editorial Warnings</p>
+                <ul className="list-disc list-inside space-y-1">
+                  {inspectingDraft.qualityCheck.warnings.map((warn, idx) => (
+                    <li key={idx}>{warn}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
 
             <div className="space-y-2.5">
               {inspectingDraft.qualityCheck.checks.map((chk) => (
@@ -2286,6 +3053,21 @@ export function AIArticleAutopilotSection({
                 </div>
               </div>
             )}
+
+            <div className="flex items-center justify-end gap-3 pt-2 border-t border-[#263449]">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = inspectingDraft;
+                  setInspectingDraft(null);
+                  openEditModal(target);
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#10B981] hover:bg-[#059669] text-white text-xs font-semibold cursor-pointer"
+              >
+                <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Edit &amp; Fix Draft</span>
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -2295,8 +3077,14 @@ export function AIArticleAutopilotSection({
         <div
           role="dialog"
           aria-modal="true"
+          aria-labelledby="edit-draft-modal-title"
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0B1220]/80 backdrop-blur-xs"
-          onClick={() => setEditingDraft(null)}
+          onClick={() => {
+            if (!isSavingDraft) {
+              setEditingDraft(null);
+              setEditError(null);
+            }
+          }}
         >
           <div
             className="bg-[#151F30] border border-[#263449] rounded-2xl max-w-3xl w-full max-h-[90vh] overflow-y-auto p-6 space-y-5"
@@ -2304,7 +3092,10 @@ export function AIArticleAutopilotSection({
           >
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h2 className="font-display text-lg font-bold text-white">
+                <h2
+                  id="edit-draft-modal-title"
+                  className="font-display text-lg font-bold text-white"
+                >
                   Edit Autopilot Article Draft &amp; SEO
                 </h2>
                 <p className="text-xs text-[#94A3B8]">
@@ -2313,12 +3104,27 @@ export function AIArticleAutopilotSection({
               </div>
               <button
                 type="button"
-                onClick={() => setEditingDraft(null)}
-                className="p-2 rounded-lg border border-[#263449] text-slate-300 hover:text-white cursor-pointer"
+                aria-label="Close edit draft modal"
+                disabled={isSavingDraft}
+                onClick={() => {
+                  setEditingDraft(null);
+                  setEditError(null);
+                }}
+                className="p-2 rounded-lg border border-[#263449] text-slate-300 hover:text-white cursor-pointer disabled:opacity-50"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            {editError && (
+              <div
+                role="alert"
+                className="rounded-xl border border-rose-500/40 bg-rose-950/50 px-4 py-3 text-xs text-rose-200 flex items-start gap-2.5"
+              >
+                <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>{editError}</span>
+              </div>
+            )}
 
             <form onSubmit={handleSaveDraftEdit} className="space-y-4 text-xs sm:text-sm">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -2462,6 +3268,7 @@ export function AIArticleAutopilotSection({
         <div
           role="dialog"
           aria-modal="true"
+          aria-labelledby="expired-archive-modal-title"
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0B1220]/80 backdrop-blur-xs"
           onClick={() => setPreviewExpiredArticle(null)}
         >
@@ -2474,7 +3281,10 @@ export function AIArticleAutopilotSection({
                 <p className="text-xs font-semibold text-[#10B981]">
                   Private Expired Article Record (&gt;10 Days · Hidden from Public Site &amp; Sitemap)
                 </p>
-                <h2 className="font-display text-xl font-bold text-white mt-1">
+                <h2
+                  id="expired-archive-modal-title"
+                  className="font-display text-xl font-bold text-white mt-1"
+                >
                   {previewExpiredArticle.title}
                 </h2>
                 <p className="text-xs text-[#94A3B8] mt-1">
@@ -2484,6 +3294,7 @@ export function AIArticleAutopilotSection({
               </div>
               <button
                 type="button"
+                aria-label="Close expired article preview"
                 onClick={() => setPreviewExpiredArticle(null)}
                 className="p-2 rounded-lg border border-[#263449] text-slate-300 hover:text-white cursor-pointer"
               >
@@ -2497,6 +3308,12 @@ export function AIArticleAutopilotSection({
           </div>
         </div>
       )}
+
+      <PublishConfirmModal
+        details={pendingPublishModalDetails}
+        onCancel={() => setPendingPublish(null)}
+        onConfirm={() => void executePendingPublish()}
+      />
     </div>
   );
 }

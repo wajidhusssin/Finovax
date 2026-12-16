@@ -261,6 +261,20 @@ async function startServer() {
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '256kb' }));
 
+  // Production Health Check Endpoints
+  const handleHealthCheck = (_req: express.Request, res: express.Response) => {
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.status(200).json({
+      status: 'ok',
+      service: 'finovax-server',
+      uptimeSeconds: Math.floor(process.uptime()),
+      timestamp: new Date().toISOString(),
+      environment: process.env.NODE_ENV || 'development',
+    });
+  };
+  app.get('/health', handleHealthCheck);
+  app.get('/api/health', handleHealthCheck);
+
   app.use('/api', createAutopilotRouter());
 
   // Working server-side contact inquiry endpoint
@@ -314,7 +328,11 @@ async function startServer() {
     const receivedAt = new Date().toISOString();
 
     try {
-      const storageDir = path.resolve(__dirname, 'server-data');
+      const customContactPath = process.env.FINOVAX_CONTACT_LOG_PATH?.trim();
+      const targetLogFile = customContactPath
+        ? path.resolve(customContactPath)
+        : path.resolve(__dirname, 'server-data', 'contact-inquiries.jsonl');
+      const storageDir = path.dirname(targetLogFile);
       if (!fs.existsSync(storageDir)) {
         fs.mkdirSync(storageDir, { recursive: true });
       }
@@ -326,7 +344,7 @@ async function startServer() {
         topic,
         message,
       });
-      fs.appendFileSync(path.join(storageDir, 'contact-inquiries.jsonl'), `${logLine}\n`, 'utf8');
+      fs.appendFileSync(targetLogFile, `${logLine}\n`, 'utf8');
     } catch {
       // Non-fatal in read-only serverless filesystems; validated inquiry still confirmed
     }
@@ -457,6 +475,25 @@ async function startServer() {
       }
       next(err);
     }
+  });
+
+  // Global API and server error handler
+  app.use((err: unknown, req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    console.error('Unhandled server error:', err);
+    if (res.headersSent) return;
+    if (req.path.startsWith('/api/')) {
+      res.status(500).json({
+        ok: false,
+        error: 'An unexpected internal server error occurred.',
+      });
+      return;
+    }
+    res
+      .status(500)
+      .type('text/html')
+      .send(
+        '<!DOCTYPE html><html><body><h1>Internal Server Error</h1><p>FinovaX encountered an unexpected error. Please try again later.</p></body></html>'
+      );
   });
 
   app.listen(PORT, '0.0.0.0', () => {

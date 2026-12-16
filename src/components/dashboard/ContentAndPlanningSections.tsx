@@ -35,6 +35,7 @@ import {
   ManagedArticleItem,
   SocialCampaign,
 } from '../../types/dashboard';
+import { PublishConfirmModal } from './PublishConfirmModal';
 
 /* 2. AI Content Studio */
 interface AIContentStudioProps {
@@ -264,6 +265,7 @@ export function ContentManagerSection({
   const [editBodyMarkdown, setEditBodyMarkdown] = useState('');
   const [editError, setEditError] = useState<string | null>(null);
   const [isUpdating, setIsUpdating] = useState(false);
+  const [confirmPublishDraft, setConfirmPublishDraft] = useState<ManagedArticleItem | null>(null);
 
   const validCategories = useMemo(() => PRODUCT_CATEGORIES.map((c) => c.title), []);
 
@@ -309,7 +311,7 @@ export function ContentManagerSection({
     );
   };
 
-  const handleToggleStatus = async (draft: ManagedArticleItem) => {
+  const executeToggleStatus = async (draft: ManagedArticleItem) => {
     setFormError(null);
     setSuccessMessage(null);
     setBusyDraftId(draft.id);
@@ -321,8 +323,16 @@ export function ContentManagerSection({
       return;
     }
     setSuccessMessage(
-      `Updated "${draft.title}" workspace status to ${res.data.status} (public site articles remain unchanged).`
+      `Updated "${draft.title}" workspace status to ${res.data.status}.`
     );
+  };
+
+  const handleToggleStatus = async (draft: ManagedArticleItem) => {
+    if (draft.status === 'Draft') {
+      setConfirmPublishDraft(draft);
+      return;
+    }
+    await executeToggleStatus(draft);
   };
 
   const handleDeleteDraft = async (draft: ManagedArticleItem) => {
@@ -867,6 +877,32 @@ export function ContentManagerSection({
           </div>
         </div>
       )}
+
+      <PublishConfirmModal
+        details={
+          confirmPublishDraft
+            ? {
+                title: confirmPublishDraft.title,
+                categoryLabel: confirmPublishDraft.categoryLabel,
+                sourceLabel: dbStatus.canPersistToCloud
+                  ? 'Firestore Workspace Article'
+                  : 'Local Workspace Draft',
+                windowNote:
+                  'Confirming updates this workspace article record status from Draft to Published.',
+                confirmLabel: 'Confirm & Mark Published',
+                isLoading: busyDraftId === confirmPublishDraft.id,
+              }
+            : null
+        }
+        onCancel={() => setConfirmPublishDraft(null)}
+        onConfirm={() => {
+          const target = confirmPublishDraft;
+          setConfirmPublishDraft(null);
+          if (target) {
+            void executeToggleStatus(target);
+          }
+        }}
+      />
     </div>
   );
 }

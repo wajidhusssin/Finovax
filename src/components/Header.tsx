@@ -9,6 +9,7 @@ import { FinovaXLogo } from './FinovaXLogo';
 import { SearchHighlightText } from './SearchHighlightText';
 import { ThemeToggleButton } from './ThemeToggleButton';
 import { ThemeMode } from '../utils/theme';
+import { ManagedOffer } from '../types/dashboard';
 
 interface HeaderProps {
   currentPage: PageSlug;
@@ -22,6 +23,7 @@ interface HeaderProps {
   onSearchSubmit: () => void;
   onSelectSearchResult: (item: SearchResultItem) => void;
   onClearSearch: () => void;
+  verifiedOffers?: ManagedOffer[];
 }
 
 export function Header({
@@ -36,7 +38,26 @@ export function Header({
   onSearchSubmit,
   onSelectSearchResult,
   onClearSearch,
+  verifiedOffers = [],
 }: HeaderProps) {
+  const nowMs = Date.now();
+  const seenOfferIds = new Set<string>();
+  const activeOffers = verifiedOffers.filter((o) => {
+    if (!o || !o.id || seenOfferIds.has(o.id)) return false;
+    if (o.status !== 'Active' || o.approvalStatus !== 'Approved') return false;
+    if (o.expiresAt) {
+      const expMs = Date.parse(o.expiresAt);
+      if (Number.isFinite(expMs) && expMs <= nowMs) return false;
+    }
+    seenOfferIds.add(o.id);
+    return true;
+  });
+
+  // Ensure continuous seamless track without gaps even with a single offer
+  const baseOffers =
+    activeOffers.length === 1
+      ? [activeOffers[0], activeOffers[0], activeOffers[0], activeOffers[0]]
+      : activeOffers;
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [searchFocused, setSearchFocused] = useState(false);
@@ -94,44 +115,69 @@ export function Header({
     <header className="sticky top-0 z-40 bg-[#0A101C]/95 backdrop-blur-md border-b border-[#263449]">
       {/* Latest Offers Marquee Banner */}
       <div className="marquee-banner-strip bg-[#070D18] border-b border-[#263449] py-1.5 px-4 overflow-hidden relative text-xs font-medium transition-colors">
-        <div className="max-w-[1200px] mx-auto flex items-center gap-3">
-          <span className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#10B981]/20 text-[#10B981] font-bold text-[11px] uppercase tracking-wider border border-[#10B981]/30">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#10B981] animate-pulse"></span>
-            Live Offers
-          </span>
-          <div className="overflow-hidden whitespace-nowrap w-full relative">
-            <div className="animate-marquee items-center gap-8 text-white font-medium">
-              <span className="inline-flex items-center gap-2">
-                🔥 <strong className="font-bold text-inherit">0% Intro APR Credit Cards</strong> (15-21 Months No Interest)
-              </span>
-              <span className="inline-flex items-center gap-2">
-                💰 <strong className="font-bold text-inherit">U.S. Personal Loans</strong> starting at 5.99% APR ($0 Origination Fees)
-              </span>
-              <span className="inline-flex items-center gap-2">
-                🏡 <strong className="font-bold text-inherit">30-Year Fixed Mortgages</strong> & Refinance Best Rate Alerts
-              </span>
-              <span className="inline-flex items-center gap-2">
-                ⚡ <strong className="font-bold text-inherit">Business Financing</strong> up to $500k Working Capital Approved in 24h
-              </span>
-              <span className="inline-flex items-center gap-2">
-                🚗 <strong className="font-bold text-inherit">Auto Loan Refinancing</strong> - Lower Your Monthly Payment Today
-              </span>
-              <span className="inline-flex items-center gap-2">
-                🏦 <strong className="font-bold text-inherit">High-Yield Savings Accounts</strong> Earning up to 5.25% APY
-              </span>
-              <span className="inline-flex items-center gap-2">
-                🔥 <strong className="font-bold text-inherit">0% Intro APR Credit Cards</strong> (15-21 Months No Interest)
-              </span>
-              <span className="inline-flex items-center gap-2">
-                💰 <strong className="font-bold text-inherit">U.S. Personal Loans</strong> starting at 5.99% APR ($0 Origination Fees)
-              </span>
-              <span className="inline-flex items-center gap-2">
-                🏡 <strong className="font-bold text-inherit">30-Year Fixed Mortgages</strong> & Refinance Best Rate Alerts
-              </span>
-              <span className="inline-flex items-center gap-2">
-                ⚡ <strong className="font-bold text-inherit">Business Financing</strong> up to $500k Working Capital Approved in 24h
-              </span>
+        <div className="max-w-[1200px] mx-auto flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 overflow-hidden w-full">
+            <span className="shrink-0 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#10B981]/20 text-[#10B981] font-bold text-[11px] uppercase tracking-wider border border-[#10B981]/30">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#10B981] animate-pulse"></span>
+              Live Offers
+            </span>
+            <div className="overflow-hidden whitespace-nowrap w-full relative">
+              <div className="animate-marquee items-center gap-8 text-white font-medium">
+                {activeOffers.length > 0 ? (
+                  <>
+                    {baseOffers.map((offer, idx) => (
+                      <a
+                        key={`track1-${offer.id}-${idx}`}
+                        href={offer.affiliateUrl || '#'}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-2 hover:text-[#10B981] transition-colors focus:outline-none focus:underline"
+                        title={`${offer.providerName}: ${offer.productName}`}
+                      >
+                        <span className="text-[#10B981]">⚡</span>
+                        <strong className="font-bold text-inherit">{offer.providerName}</strong>
+                        <span>— {offer.productName}</span>
+                        {offer.commissionAmount && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
+                            {offer.commissionAmount}
+                          </span>
+                        )}
+                      </a>
+                    ))}
+                    {baseOffers.map((offer, idx) => (
+                      <a
+                        key={`track2-${offer.id}-${idx}`}
+                        href={offer.affiliateUrl || '#'}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-hidden="true"
+                        tabIndex={-1}
+                        className="inline-flex items-center gap-2 hover:text-[#10B981] transition-colors focus:outline-none focus:underline"
+                        title={`${offer.providerName}: ${offer.productName}`}
+                      >
+                        <span className="text-[#10B981]">⚡</span>
+                        <strong className="font-bold text-inherit">{offer.providerName}</strong>
+                        <span>— {offer.productName}</span>
+                        {offer.commissionAmount && (
+                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
+                            {offer.commissionAmount}
+                          </span>
+                        )}
+                      </a>
+                    ))}
+                  </>
+                ) : (
+                  <span className="inline-flex items-center gap-2 text-slate-400">
+                    ℹ️ FinovaX U.S. Financial Education & Partner Comparison Platform — Explore verified guides, APR breakdowns, and Schumer Box disclosures. (No active partner offers available right now).
+                  </span>
+                )}
+              </div>
             </div>
+          </div>
+          <div className="shrink-0 flex items-center gap-1 text-[10px] text-slate-400 uppercase tracking-wider pl-2 sm:pl-4 border-l border-[#263449] marquee-disclosure whitespace-nowrap">
+            <span className="hidden sm:inline">Ad Disclosure:</span>
+            <span className="sm:hidden font-semibold">FTC Ad:</span>
+            <span>Partner Links</span>
           </div>
         </div>
       </div>

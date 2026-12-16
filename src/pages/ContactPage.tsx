@@ -261,7 +261,7 @@ export function ContactPage({ onNavigate }: ContactPageProps) {
                   {errorMessage && (
                     <div
                       role="alert"
-                      className="rounded-xl border border-red-500/40 bg-red-500/10 px-4 py-3 text-xs sm:text-sm text-red-200"
+                      className="rounded-xl border border-rose-500/40 bg-rose-950/50 px-4 py-3 text-xs sm:text-sm font-medium text-rose-200"
                     >
                       {errorMessage}
                     </div>

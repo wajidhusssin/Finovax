@@ -302,7 +302,9 @@ html[data-theme="light"] .hover\:text-rose-300:hover {
 /* Dark Status Pills Converted for Light Surfaces */
 html[data-theme="light"] .bg-rose-950\/60,
 html[data-theme="light"] .bg-rose-950\/50,
-html[data-theme="light"] .bg-rose-950\/40 {
+html[data-theme="light"] .bg-rose-950\/40,
+html[data-theme="light"] .bg-rose-950\/30,
+html[data-theme="light"] .hover\:bg-rose-950\/50:hover {
   background-color: #FFF1F2;
 }
 html[data-theme="light"] .text-rose-300,
@@ -313,6 +315,7 @@ html[data-theme="light"] .text-rose-200 {
 html[data-theme="light"] .bg-amber-950\/60,
 html[data-theme="light"] .bg-amber-950\/50,
 html[data-theme="light"] .bg-amber-950\/40,
+html[data-theme="light"] .bg-amber-950\/35,
 html[data-theme="light"] .bg-amber-950\/30,
 html[data-theme="light"] .hover\:bg-amber-950\/50:hover {
   background-color: #FFFBEB;
@@ -328,16 +331,19 @@ html[data-theme="light"] .bg-emerald-950\/40,
 html[data-theme="light"] .bg-emerald-950\/30 {
   background-color: #ECFDF5;
 }
+html[data-theme="light"] .text-emerald-400,
 html[data-theme="light"] .text-emerald-300,
 html[data-theme="light"] .text-emerald-200 {
   color: #047857;
 }
 
 html[data-theme="light"] .bg-sky-950\/60,
-html[data-theme="light"] .bg-sky-950\/50 {
+html[data-theme="light"] .bg-sky-950\/50,
+html[data-theme="light"] .bg-sky-950\/40 {
   background-color: #F0F9FF;
 }
-html[data-theme="light"] .text-sky-300 {
+html[data-theme="light"] .text-sky-300,
+html[data-theme="light"] .text-sky-200 {
   color: #0369A1;
 }
 
@@ -439,5 +445,18 @@ html[data-theme="light"] .marquee-banner-strip {
 html[data-theme="light"] .animate-marquee,
 html[data-theme="light"] .animate-marquee span,
 html[data-theme="light"] .animate-marquee strong {
-  color: #000000 !important;
+  color: #0F172A !important;
+}
+
+html[data-theme="light"] .animate-marquee a {
+  color: #0F172A !important;
+}
+
+html[data-theme="light"] .animate-marquee a:hover {
+  color: #059669 !important;
+}
+
+html[data-theme="light"] .marquee-disclosure {
+  color: #64748B !important;
+  border-color: #E2E8F0 !important;
 }

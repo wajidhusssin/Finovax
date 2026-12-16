@@ -276,6 +276,7 @@ export default function App() {
         onSearchSubmit={handleSearchSubmit}
         onSelectSearchResult={handleSelectSearchResult}
         onClearSearch={handleClearSearch}
+        verifiedOffers={verifiedOffers}
       />
 
       <main className="flex-1">

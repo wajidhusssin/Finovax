@@ -105,6 +105,7 @@ export interface OfferMutationInput {
   notes: string;
   isDemoSeed?: boolean;
   publishToPublicSite?: boolean;
+  expiresAt?: string | null;
 }
 
 export interface AffiliateNetworkDoc {
@@ -345,6 +346,7 @@ export function normalizeManagedOfferFromDoc(id: string, data: Record<string, un
     notes: String(data.notes ?? '').trim(),
     isDemoSeed: Boolean(data.isDemoSeed),
     updatedAt: formatIsoDateOrTimestamp(data.updatedAt),
+    expiresAt: typeof data.expiresAt === 'string' && data.expiresAt.trim() ? data.expiresAt.trim() : null,
   };
 }
 
@@ -354,6 +356,12 @@ export function isGenuinePublicOffer(offer: ManagedOffer): boolean {
   if (offer.isDemoSeed) return false;
   if (offer.status !== 'Active') return false;
   if (offer.approvalStatus !== 'Approved') return false;
+  if (offer.expiresAt) {
+    const expMs = Date.parse(offer.expiresAt);
+    if (Number.isFinite(expMs) && expMs <= Date.now()) {
+      return false;
+    }
+  }
 
   const provider = offer.providerName.trim();
   const product = offer.productName.trim();

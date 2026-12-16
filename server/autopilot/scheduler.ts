@@ -334,7 +334,11 @@ export async function runAutopilotCycle(options: {
   return activeRunPromise;
 }
 
-function recordAiQuotaIncrement(store: AutopilotStoreState, isoWeekKey: string): void {
+function recordAiQuotaIncrement(
+  store: AutopilotStoreState,
+  isoWeekKey: string,
+  incrementBy = 1
+): void {
   if (!store.weeklyQuotas) {
     store.weeklyQuotas = {};
   }
@@ -343,7 +347,7 @@ function recordAiQuotaIncrement(store: AutopilotStoreState, isoWeekKey: string):
   store.weeklyQuotas[isoWeekKey] = {
     ownerId: AUTHORIZED_OWNER_UID,
     isoWeekKey,
-    aiPublishedCount: Math.max(current, fromDrafts),
+    aiPublishedCount: Math.max(current + incrementBy, fromDrafts),
     updatedAt: new Date().toISOString(),
   };
 }
@@ -404,11 +408,12 @@ export async function applyPublishingPolicyToDraft(
     };
 
     try {
+      const pausedOfferIds = buildPausedOfferSet(store);
       const validated = validateContentArticleForWrite(candidate, {
         existingDrafts: store.drafts,
         knownBaselineSlugs: getArchivedBaselineSlugSet(),
         previousDraft: draft,
-        pausedOfferIds: buildPausedOfferSet(store),
+        pausedOfferIds,
       });
 
       const adminDb = getAdminFirestore();
@@ -418,12 +423,15 @@ export async function applyPublishingPolicyToDraft(
           existingDrafts: store.drafts,
           knownBaselineSlugs: getArchivedBaselineSlugSet(),
           weeklyLimit,
+          pausedOfferIds,
         });
         Object.assign(draft, committed);
       } else {
         Object.assign(draft, validated);
       }
-      recordAiQuotaIncrement(store, isoWeekKey);
+      if (validated.sourceType !== 'manual') {
+        recordAiQuotaIncrement(store, isoWeekKey, 1);
+      }
     } catch (err) {
       draft.status = 'Awaiting Approval';
       draft.publishedAt = null;
@@ -825,6 +833,7 @@ export async function syncOfferStatesWithStore(params: {
             previousDraft: previousSnapshot,
             existingDrafts: store.drafts,
             knownBaselineSlugs: getArchivedBaselineSlugSet(),
+            pausedOfferIds: pausedSet,
           });
           store.drafts[i] = synced;
         } catch {
@@ -923,11 +932,12 @@ export async function revalidateAndSaveDraftUpdate(
 
   // Safeguard 2: validate schema, transitions, and preserve publishedAt/expiresAt immutably
   try {
+    const pausedOfferIds = buildPausedOfferSet(store);
     const validated = validateContentArticleForWrite(candidate, {
       existingDrafts: store.drafts,
       knownBaselineSlugs: getArchivedBaselineSlugSet(),
       previousDraft: previousSnapshot,
-      pausedOfferIds: buildPausedOfferSet(store),
+      pausedOfferIds,
     });
 
     const adminDb = getAdminFirestore();
@@ -938,6 +948,7 @@ export async function revalidateAndSaveDraftUpdate(
         previousDraft: previousSnapshot,
         existingDrafts: store.drafts,
         knownBaselineSlugs: getArchivedBaselineSlugSet(),
+        pausedOfferIds,
       });
     }
 
@@ -973,6 +984,13 @@ export async function publishAutopilotDraft(
     };
   }
 
+  if (draft.status === 'Rejected') {
+    return {
+      ok: false,
+      error: 'Rejected drafts must be restored to Draft or Awaiting Approval before publishing.',
+    };
+  }
+
   const previousSnapshot: AutopilotArticleDraft = structuredClone(draft);
   const minScore = Math.max(MIN_AI_PUBLISH_QUALITY_SCORE, store.settings.minQualityScore);
   const reaudited = runQualityAndSafetyAudit(draft, store, minScore);
@@ -1002,11 +1020,12 @@ export async function publishAutopilotDraft(
       failureNote: null,
     };
 
+    const pausedOfferIds = buildPausedOfferSet(store);
     const validated = validateContentArticleForWrite(candidate, {
       existingDrafts: store.drafts,
       knownBaselineSlugs: getArchivedBaselineSlugSet(),
       previousDraft: previousSnapshot,
-      pausedOfferIds: buildPausedOfferSet(store),
+      pausedOfferIds,
     });
 
     const adminDb = getAdminFirestore();
@@ -1017,6 +1036,7 @@ export async function publishAutopilotDraft(
         existingDrafts: store.drafts,
         knownBaselineSlugs: getArchivedBaselineSlugSet(),
         weeklyLimit: store.settings.weeklyAiLimit ?? store.settings.weeklyPublishLimit ?? 3,
+        pausedOfferIds,
       });
     }
 
@@ -1025,17 +1045,22 @@ export async function publishAutopilotDraft(
       store.drafts[idx] = finalRecord;
     }
     if (sourceType === 'ai') {
-      recordAiQuotaIncrement(store, isoWeekKey);
+      recordAiQuotaIncrement(store, isoWeekKey, 1);
     }
     saveAutopilotStore(store);
 
     return { ok: true, draft: finalRecord };
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Publishing validation failed.';
+    const lower = msg.toLowerCase();
     return {
       ok: false,
       error: msg,
-      conflict: msg.toLowerCase().includes('quota') || msg.toLowerCase().includes('duplicate'),
+      conflict:
+        lower.includes('quota') ||
+        lower.includes('limit reached') ||
+        lower.includes('duplicate') ||
+        lower.includes('already occupied'),
     };
   }
 }

@@ -40,7 +40,7 @@ const ALLOWED_STATUS_TRANSITIONS: Record<ArticleLifecycleStatus, Set<ArticleLife
   Approved: new Set(['Approved', 'Scheduled', 'Published', 'Awaiting Approval', 'Draft']),
   Scheduled: new Set(['Scheduled', 'Published', 'Approved', 'Awaiting Approval', 'Draft']),
   Published: new Set(['Published', 'Draft']),
-  Rejected: new Set(['Rejected', 'Draft']),
+  Rejected: new Set(['Rejected', 'Draft', 'Awaiting Approval']),
 };
 
 export function redactSensitiveText(input: string): string {
@@ -72,6 +72,9 @@ export function isOfferExpiredOrPausedNow(
   pausedOfferIds?: Set<string>
 ): boolean {
   if (!offerMeta) return false;
+  if (offerMeta.offerExpiredOrPaused) {
+    return true;
+  }
   if (offerMeta.linkedOfferId && pausedOfferIds?.has(offerMeta.linkedOfferId)) {
     return true;
   }

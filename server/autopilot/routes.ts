@@ -81,6 +81,11 @@ export function createAutopilotRouter(): express.Router {
       store.settings.publishHourEt ?? DEFAULT_PUBLISH_HOUR_ET
     );
 
+    const effectiveWeeklyAiPublished = Math.max(
+      aiPublishedThisWeek,
+      store.weeklyQuotas?.[isoWeekKey]?.aiPublishedCount ?? 0
+    );
+
     const metrics = {
       sourcesMonitored: store.sources.filter((s) => s.enabled).length,
       totalSources: store.sources.length,
@@ -94,12 +99,14 @@ export function createAutopilotRouter(): express.Router {
       freshPublicCount: freshPublic.length,
       expiredHiddenCount: Math.max(0, allPublishedOwner.length - freshPublic.length),
       publishedToday: countPublishedInWindow(store.drafts, 24),
-      publishedThisWeek: aiPublishedThisWeek,
+      publishedThisWeek: effectiveWeeklyAiPublished,
       failedJobs:
         store.researchQueue.filter((q) => q.status === 'failed').length +
         store.sources.filter((s) => s.enabled && s.lastStatus === 'error').length,
       lastAutomationRun: store.settings.lastRunAt,
-      nextScheduledRun: store.settings.nextRunAt || nextScheduledSlot.scheduledAtIso,
+      nextScheduledRun: store.settings.automationEnabled
+        ? store.settings.nextRunAt || nextScheduledSlot.scheduledAtIso
+        : null,
     };
 
     res.json({
@@ -112,10 +119,7 @@ export function createAutopilotRouter(): express.Router {
       nextScheduledSlot,
       weeklyAiQuota: {
         isoWeekKey,
-        aiPublishedCount: Math.max(
-          aiPublishedThisWeek,
-          store.weeklyQuotas?.[isoWeekKey]?.aiPublishedCount ?? 0
-        ),
+        aiPublishedCount: effectiveWeeklyAiPublished,
         limit: Math.min(MAX_AI_WEEKLY_QUOTA, store.settings.weeklyAiLimit ?? MAX_AI_WEEKLY_QUOTA),
       },
       categoryCoverage: computeCategoryCoverageStats(store.drafts),

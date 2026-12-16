@@ -78,10 +78,15 @@ import {
 } from '../components/dashboard/ContentAndPlanningSections';
 import {
   AutopilotArticleDraft,
+  AutopilotOverviewResponse,
   fetchArchivedBaselineArticles,
+  fetchAutopilotOverview,
   fetchPublicPublishedAutopilotArticles,
+  runAutopilotCycleRequest,
   syncOfferStatesWithAutopilot,
+  updateAutopilotSettings,
 } from '../services/autopilotService';
+import { AutopilotSubTab } from '../utils/dashboardAutopilotAlerts';
 import { DashboardOverview } from '../components/dashboard/DashboardOverview';
 import { ManageOffersSection } from '../components/dashboard/ManageOffersSection';
 import {
@@ -191,6 +196,83 @@ export function OwnerDashboardPage({
   const [preselectedOfferForBuilder, setPreselectedOfferForBuilder] = useState<ManagedOffer | null>(
     null
   );
+
+  const [autopilotOverview, setAutopilotOverview] = useState<AutopilotOverviewResponse | null>(null);
+  const [isLoadingAutopilot, setIsLoadingAutopilot] = useState(true);
+  const [autopilotError, setAutopilotError] = useState<string | null>(null);
+  const [autopilotNotice, setAutopilotNotice] = useState<string | null>(null);
+  const [isRunningAutopilotCycle, setIsRunningAutopilotCycle] = useState(false);
+  const [autopilotSettingsSaving, setAutopilotSettingsSaving] = useState(false);
+  const [requestedAutopilotTab, setRequestedAutopilotTab] = useState<AutopilotSubTab | null>(null);
+
+  const refreshAutopilotOverview = useCallback(async () => {
+    setAutopilotError(null);
+    try {
+      const data = await fetchAutopilotOverview();
+      setAutopilotOverview(data);
+      if (typeof data.metrics?.freshPublicCount === 'number') {
+        setFreshPublicArticleCount(data.metrics.freshPublicCount);
+      }
+    } catch (err) {
+      setAutopilotError(
+        err instanceof Error ? err.message : 'Unable to load AI Article Autopilot overview.'
+      );
+    } finally {
+      setIsLoadingAutopilot(false);
+    }
+  }, []);
+
+  const handleRunAutopilotCycle = useCallback(
+    async (discoverOnly: boolean) => {
+      setIsRunningAutopilotCycle(true);
+      setAutopilotError(null);
+      setAutopilotNotice(null);
+      try {
+        const res = await runAutopilotCycleRequest({ discoverOnly });
+        await refreshAutopilotOverview();
+        if (!res.ok || res.log.status === 'failed') {
+          setAutopilotError(res.log.errors[0] || res.log.message);
+        } else if (res.log.errors.length > 0) {
+          setAutopilotNotice(`${res.log.message} (${res.log.errors[0]})`);
+        } else {
+          setAutopilotNotice(res.log.message);
+        }
+      } catch (err) {
+        setAutopilotError(err instanceof Error ? err.message : 'Automation run failed.');
+      } finally {
+        setIsRunningAutopilotCycle(false);
+      }
+    },
+    [refreshAutopilotOverview]
+  );
+
+  const handleToggleAutopilotAutomation = useCallback(async () => {
+    if (!autopilotOverview) return;
+    setAutopilotSettingsSaving(true);
+    setAutopilotError(null);
+    setAutopilotNotice(null);
+    const nextEnabled = !autopilotOverview.settings.automationEnabled;
+    try {
+      await updateAutopilotSettings({ automationEnabled: nextEnabled });
+      await refreshAutopilotOverview();
+      setAutopilotNotice(
+        nextEnabled
+          ? 'Background AI Autopilot scheduler resumed (Mon/Wed/Fri 9:00 AM ET).'
+          : 'Background AI Autopilot scheduler paused.'
+      );
+    } catch (err) {
+      setAutopilotError(
+        err instanceof Error ? err.message : 'Unable to update Autopilot scheduler state.'
+      );
+    } finally {
+      setAutopilotSettingsSaving(false);
+    }
+  }, [autopilotOverview, refreshAutopilotOverview]);
+
+  const navigateToAutopilotTab = useCallback((tab: AutopilotSubTab) => {
+    setRequestedAutopilotTab(tab);
+    setActiveSection('ai-article-autopilot');
+  }, []);
 
   const refreshOffers = useCallback(async () => {
     setIsLoadingOffers(true);
@@ -389,6 +471,7 @@ export function OwnerDashboardPage({
     void refreshAffiliateClicks();
     void refreshConversions();
     void refreshCommissions();
+    void refreshAutopilotOverview();
     void fetchArchivedBaselineArticles()
       .then((items) => setArchivedBaselineArticles(items))
       .catch(() => {});
@@ -407,6 +490,7 @@ export function OwnerDashboardPage({
     refreshAffiliateClicks,
     refreshConversions,
     refreshCommissions,
+    refreshAutopilotOverview,
     dbStatus.canPersistToCloud,
   ]);
 
@@ -417,7 +501,9 @@ export function OwnerDashboardPage({
       if (res.ok && res.data) {
         const nextOffers = [res.data!, ...offers];
         setOffers(nextOffers);
-        void syncOfferStatesWithAutopilot(nextOffers).catch(() => {});
+        void syncOfferStatesWithAutopilot(nextOffers)
+          .then(() => refreshAutopilotOverview())
+          .catch(() => {});
       } else if (!res.ok) {
         setOfferDbError(res.error || 'Unable to create offer.');
       }
@@ -436,7 +522,9 @@ export function OwnerDashboardPage({
       if (res.ok && res.data) {
         const nextOffers = offers.map((item) => (item.id === id ? res.data! : item));
         setOffers(nextOffers);
-        void syncOfferStatesWithAutopilot(nextOffers).catch(() => {});
+        void syncOfferStatesWithAutopilot(nextOffers)
+          .then(() => refreshAutopilotOverview())
+          .catch(() => {});
       } else if (!res.ok) {
         setOfferDbError(res.error || 'Unable to update offer.');
       }
@@ -455,7 +543,9 @@ export function OwnerDashboardPage({
       if (res.ok && res.data) {
         const nextOffers = offers.map((item) => (item.id === offer.id ? res.data! : item));
         setOffers(nextOffers);
-        void syncOfferStatesWithAutopilot(nextOffers).catch(() => {});
+        void syncOfferStatesWithAutopilot(nextOffers)
+          .then(() => refreshAutopilotOverview())
+          .catch(() => {});
       } else if (!res.ok) {
         setOfferDbError(res.error || 'Unable to toggle offer status.');
       }
@@ -474,7 +564,9 @@ export function OwnerDashboardPage({
       if (res.ok) {
         const nextOffers = offers.filter((item) => item.id !== id);
         setOffers(nextOffers);
-        void syncOfferStatesWithAutopilot(nextOffers).catch(() => {});
+        void syncOfferStatesWithAutopilot(nextOffers)
+          .then(() => refreshAutopilotOverview())
+          .catch(() => {});
       } else {
         setOfferDbError(res.error || 'Unable to delete offer.');
       }
@@ -490,7 +582,9 @@ export function OwnerDashboardPage({
     const res = await offerRepository.resetDemoSeed();
     if (res.ok && res.data) {
       setOffers(res.data);
-      void syncOfferStatesWithAutopilot(res.data).catch(() => {});
+      void syncOfferStatesWithAutopilot(res.data)
+        .then(() => refreshAutopilotOverview())
+        .catch(() => {});
     }
     return res;
   };
@@ -1285,6 +1379,18 @@ export function OwnerDashboardPage({
               freshPublicCount={freshPublicArticleCount}
               archivedBaselineCount={archivedBaselineArticles.length}
               dbStatus={dbStatus}
+              autopilotOverview={autopilotOverview}
+              isLoadingAutopilot={isLoadingAutopilot}
+              autopilotError={autopilotError}
+              autopilotNotice={autopilotNotice}
+              isRunningAutopilotCycle={isRunningAutopilotCycle}
+              autopilotSettingsSaving={autopilotSettingsSaving}
+              onDismissAutopilotError={() => setAutopilotError(null)}
+              onDismissAutopilotNotice={() => setAutopilotNotice(null)}
+              onToggleAutopilot={handleToggleAutopilotAutomation}
+              onRunAutopilotCycle={handleRunAutopilotCycle}
+              onRefreshAutopilot={refreshAutopilotOverview}
+              onOpenAutopilotTab={navigateToAutopilotTab}
               onSelectSection={setActiveSection}
             />
           )}
@@ -1296,6 +1402,10 @@ export function OwnerDashboardPage({
               preselectedOfferForBuilder={preselectedOfferForBuilder}
               onClearPreselectedOffer={() => setPreselectedOfferForBuilder(null)}
               dbStatus={dbStatus}
+              sharedOverview={autopilotOverview}
+              requestedTab={requestedAutopilotTab}
+              onClearRequestedTab={() => setRequestedAutopilotTab(null)}
+              onRefreshSharedOverview={refreshAutopilotOverview}
               onSyncDraftToBlogManager={handleSyncAutopilotDraftToBlogManager}
               onNavigatePublic={onNavigatePublic}
               onSelectBlogManager={() => setActiveSection('content-manager')}

@@ -332,6 +332,7 @@ export async function publishArticleAtomicallyTx(
     existingDrafts: AutopilotArticleDraft[];
     knownBaselineSlugs: Set<string>;
     weeklyLimit?: number;
+    pausedOfferIds?: Set<string>;
   }
 ): Promise<AutopilotArticleDraft> {
   const nowMs = Date.now();
@@ -350,10 +351,16 @@ export async function publishArticleAtomicallyTx(
     existingDrafts: params.existingDrafts,
     knownBaselineSlugs: params.knownBaselineSlugs,
     previousDraft: params.draft,
+    pausedOfferIds: params.pausedOfferIds,
     nowMs,
   });
 
-  const publicRecord = buildAndValidatePublicArticleRecord(validated, false, nowMs);
+  const publicRecord = buildAndValidatePublicArticleRecord(
+    validated,
+    false,
+    nowMs,
+    params.pausedOfferIds
+  );
   const isoWeekKey = getIsoWeekKeyEt(new Date(validated.publishedAt!));
   const weeklyLimit = Math.max(1, Math.min(MAX_AI_WEEKLY_QUOTA, params.weeklyLimit ?? MAX_AI_WEEKLY_QUOTA));
   const isAi = validated.sourceType !== 'manual';
@@ -434,6 +441,7 @@ export async function updatePublishedArticleAtomicallyTx(
     previousDraft: AutopilotArticleDraft;
     existingDrafts: AutopilotArticleDraft[];
     knownBaselineSlugs: Set<string>;
+    pausedOfferIds?: Set<string>;
   }
 ): Promise<AutopilotArticleDraft> {
   const nowMs = Date.now();
@@ -441,13 +449,15 @@ export async function updatePublishedArticleAtomicallyTx(
     existingDrafts: params.existingDrafts,
     knownBaselineSlugs: params.knownBaselineSlugs,
     previousDraft: params.previousDraft,
+    pausedOfferIds: params.pausedOfferIds,
     nowMs,
   });
 
   const publicRecord = buildAndValidatePublicArticleRecord(
     validated,
     validated.status !== 'Published',
-    nowMs
+    nowMs,
+    params.pausedOfferIds
   );
 
   const contentRef = db.collection(FIRESTORE_AI_COLLECTIONS.contentArticles).doc(validated.id);

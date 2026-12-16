@@ -4,6 +4,7 @@ import {
   onAuthStateChanged,
   reload,
   sendEmailVerification,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signOut,
 } from 'firebase/auth';
@@ -359,6 +360,48 @@ export async function refreshSignedInOwnerVerification(): Promise<AuthResult> {
     return {
       ok: false,
       error: formatFirebaseAuthError(error),
+    };
+  }
+}
+
+export async function sendOwnerPasswordReset(
+  email: string
+): Promise<{ ok: boolean; message: string }> {
+  const instances = getFirebaseInstances();
+  if (!instances) {
+    return {
+      ok: false,
+      message:
+        'Password reset emails are available once Firebase Authentication is configured. In Demo Mode, use Open Local Demo Mode or any 6+ character password.',
+    };
+  }
+
+  const cleanEmail = email.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    return {
+      ok: false,
+      message: 'Please enter the authorized owner email address before requesting a reset link.',
+    };
+  }
+
+  if (cleanEmail !== AUTHORIZED_OWNER_EMAIL) {
+    return {
+      ok: false,
+      message:
+        'Access denied: password resets can only be issued for the authorized owner account.',
+    };
+  }
+
+  try {
+    await sendPasswordResetEmail(instances.auth, cleanEmail);
+    return {
+      ok: true,
+      message: `Password reset email sent to ${cleanEmail}. Check your inbox (and spam folder) to choose a new password, then return here to sign in.`,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      message: formatFirebaseAuthError(error),
     };
   }
 }

@@ -35,16 +35,34 @@ const TEN_DAYS_MS = 10 * 24 * 60 * 60 * 1000;
 
 async function main() {
   const rulesPath = path.resolve(process.cwd(), 'DRAFT_firestore.rules');
+  if (!fs.existsSync(rulesPath)) {
+    throw new Error(`Rules file not found at: ${rulesPath}`);
+  }
   const rules = fs.readFileSync(rulesPath, 'utf8');
 
-  const testEnv: RulesTestEnvironment = await initializeTestEnvironment({
-    projectId: 'finovax-rules-emulator-test',
-    firestore: {
-      rules,
-      host: '127.0.0.1',
-      port: 8080,
-    },
-  });
+  const emulatorHost = process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8085';
+  const [host = '127.0.0.1', portStr = '8085'] = emulatorHost.split(':');
+  const port = parseInt(portStr, 10) || 8085;
+  const projectId = process.env.GCLOUD_PROJECT || 'finovax-rules-emulator-test';
+
+  console.log(`Targeting Firestore Emulator at ${host}:${port} (Project: ${projectId})`);
+
+  let testEnv: RulesTestEnvironment;
+  try {
+    testEnv = await initializeTestEnvironment({
+      projectId,
+      firestore: {
+        rules,
+        host,
+        port,
+      },
+    });
+  } catch (err) {
+    console.error(`\n[!] Could not connect to Firestore Emulator at ${host}:${port}.`);
+    console.error('Ensure the Firestore emulator is running or execute with:');
+    console.error('  npx firebase emulators:exec --config firebase.emulator.json "npm run test:rules"\n');
+    throw err;
+  }
 
   try {
     await testEnv.clearFirestore();
@@ -174,20 +192,15 @@ async function main() {
     await assertFails(getDoc(doc(anonDb, 'publicArticles', 'pub-expired-1')));
     await assertFails(getDoc(doc(anonDb, 'publicArticles', 'pub-tampered-window')));
 
-    // 2. Public query compatibility check (all required constraints + limit <= 30)
-    const nowTs = Timestamp.fromMillis(Date.now());
-    const validPublicQuery = query(
-      collection(anonDb, 'publicArticles'),
-      where('status', '==', 'Published'),
-      where('publishedAt', '<=', nowTs),
-      where('expiresAt', '>', nowTs),
-      limit(20)
-    );
-    await assertSucceeds(getDocs(validPublicQuery));
+    // 2. Direct publicArticles list permissions:
+    // Anonymous listing must fail (public website serves articles securely via backend API /api/public/published)
+    await assertFails(getDocs(query(collection(anonDb, 'publicArticles'), limit(20))));
 
-    // Unbounded or missing-filter public query MUST FAIL
-    const unboundedPublicQuery = query(collection(anonDb, 'publicArticles'), limit(50));
-    await assertFails(getDocs(unboundedPublicQuery));
+    // Attacker listing must fail
+    await assertFails(getDocs(query(collection(attackerDb, 'publicArticles'), limit(20))));
+
+    // Authenticated owner listing must succeed
+    await assertSucceeds(getDocs(query(collection(ownerDb, 'publicArticles'), limit(20))));
 
     // 3. Cross-field 10-day window write rejection (> 10 days rejected even for Owner)
     await assertFails(

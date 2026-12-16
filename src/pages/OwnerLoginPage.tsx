@@ -16,6 +16,7 @@ import {
   createQuickDemoSession,
   getAuthConfigurationStatus,
   refreshSignedInOwnerVerification,
+  sendOwnerPasswordReset,
   sendOwnerVerificationEmail,
   signInOwnerWithFirebaseEmail,
   signInWithDemoCredentials,
@@ -59,6 +60,11 @@ export function OwnerLoginPage({
   } | null>(null);
   const [isSendingVerification, setIsSendingVerification] = useState(false);
   const [isRefreshingVerification, setIsRefreshingVerification] = useState(false);
+  const [isSendingReset, setIsSendingReset] = useState(false);
+  const [resetNotice, setResetNotice] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
 
   const authStatus = getAuthConfigurationStatus();
   const firebaseStatus = getFirebaseConfigStatus();
@@ -141,6 +147,18 @@ export function OwnerLoginPage({
     setVerificationNotice(null);
     setError('');
     onClearExternalState?.();
+  };
+
+  const handlePasswordReset = async () => {
+    setError('');
+    setResetNotice(null);
+    setIsSendingReset(true);
+    const res = await sendOwnerPasswordReset(email);
+    setIsSendingReset(false);
+    setResetNotice({
+      type: res.ok ? 'success' : 'error',
+      text: res.message,
+    });
   };
 
   const handleQuickDemo = () => {
@@ -298,12 +316,22 @@ export function OwnerLoginPage({
               </div>
 
               <div>
-                <label
-                  htmlFor="owner-password"
-                  className="block text-xs font-semibold text-slate-200 mb-1.5"
-                >
-                  Password
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label
+                    htmlFor="owner-password"
+                    className="block text-xs font-semibold text-slate-200"
+                  >
+                    Password
+                  </label>
+                  <button
+                    type="button"
+                    disabled={isSubmitting || isSendingReset}
+                    onClick={() => void handlePasswordReset()}
+                    className="text-xs font-semibold text-[#10B981] hover:underline disabled:opacity-50 cursor-pointer"
+                  >
+                    {isSendingReset ? 'Sending reset...' : 'Forgot password?'}
+                  </button>
+                </div>
                 <input
                   id="owner-password"
                   type="password"
@@ -312,12 +340,26 @@ export function OwnerLoginPage({
                   onChange={(e) => {
                     setPassword(e.target.value);
                     if (error) setError('');
+                    if (resetNotice) setResetNotice(null);
                     if (externalError) onClearExternalState?.();
                   }}
                   placeholder="Enter your owner password"
                   className="w-full px-3.5 py-2.5 rounded-xl border border-[#263449] bg-[#1C293B] text-white placeholder:text-slate-500 text-sm focus:outline-none focus:ring-2 focus:ring-[#10B981]/40"
                 />
               </div>
+
+              {resetNotice && (
+                <div
+                  role={resetNotice.type === 'error' ? 'alert' : 'status'}
+                  className={`rounded-xl border px-3.5 py-2.5 text-xs font-medium leading-relaxed ${
+                    resetNotice.type === 'success'
+                      ? 'bg-[#10B981]/15 border-[#10B981]/40 text-white'
+                      : 'bg-rose-950/50 border-rose-500/40 text-rose-200'
+                  }`}
+                >
+                  {resetNotice.text}
+                </div>
+              )}
 
               {visibleError && (
                 <p

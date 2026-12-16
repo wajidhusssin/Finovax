@@ -79,6 +79,44 @@ export async function validateSafeExternalUrl(rawUrl: string): Promise<URL> {
   return parsed;
 }
 
+async function safeFetchHttpsWithRedirects(
+  initialUrl: string,
+  init: RequestInit,
+  maxRedirects = 5
+): Promise<{ response: Response; finalUrl: URL }> {
+  let currentUrl = await validateSafeExternalUrl(initialUrl);
+
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    const response = await fetch(currentUrl.toString(), {
+      ...init,
+      redirect: 'manual',
+    });
+
+    if (
+      response.status === 301 ||
+      response.status === 302 ||
+      response.status === 303 ||
+      response.status === 307 ||
+      response.status === 308
+    ) {
+      const location = response.headers.get('location');
+      if (!location) {
+        throw new Error(`Redirect response (${response.status}) missing Location header.`);
+      }
+      if (hop === maxRedirects) {
+        throw new Error(`Too many redirects while fetching ${currentUrl.hostname}.`);
+      }
+      const nextRaw = new URL(location, currentUrl).toString();
+      currentUrl = await validateSafeExternalUrl(nextRaw);
+      continue;
+    }
+
+    return { response, finalUrl: currentUrl };
+  }
+
+  throw new Error('Redirect limit exceeded.');
+}
+
 async function checkRobotsTxtAllowed(targetUrl: URL): Promise<{ allowed: boolean; reason?: string }> {
   const origin = targetUrl.origin;
   const cached = robotsCache.get(origin);
@@ -88,7 +126,7 @@ async function checkRobotsTxtAllowed(targetUrl: URL): Promise<{ allowed: boolean
     disallowedPrefixes = cached.disallowedPrefixes;
   } else {
     try {
-      const robotsResp = await fetch(`${origin}/robots.txt`, {
+      const { response: robotsResp } = await safeFetchHttpsWithRedirects(`${origin}/robots.txt`, {
         headers: { 'User-Agent': USER_AGENT },
         signal: AbortSignal.timeout(5000),
       });
@@ -360,22 +398,16 @@ export async function fetchFeedFromSource(
   let lastErr: Error | null = null;
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
-      const response = await fetch(safeUrl.toString(), {
+      const { response, finalUrl } = await safeFetchHttpsWithRedirects(safeUrl.toString(), {
         headers: {
           'User-Agent': USER_AGENT,
           Accept: 'application/rss+xml, application/atom+xml, application/xml, application/json, text/xml;q=0.9',
         },
-        redirect: 'follow',
         signal: AbortSignal.timeout(15000),
       });
 
       if (!response.ok) {
-        throw new Error(`HTTP ${response.status} ${response.statusText} from ${safeUrl.hostname}`);
-      }
-
-      const finalUrl = response.url ? new URL(response.url) : safeUrl;
-      if (finalUrl.protocol !== 'https:' || finalUrl.hostname === 'localhost') {
-        throw new Error('Blocked unsafe redirect target.');
+        throw new Error(`HTTP ${response.status} ${response.statusText} from ${finalUrl.hostname}`);
       }
 
       const text = await response.text();
@@ -445,35 +477,22 @@ export async function fetchPublicWebPageSummary(rawUrl: string): Promise<PublicW
   }
 
   try {
-    const resp = await fetch(safeUrl.toString(), {
+    const { response: resp, finalUrl } = await safeFetchHttpsWithRedirects(safeUrl.toString(), {
       headers: {
         'User-Agent': USER_AGENT,
         Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9',
       },
-      redirect: 'follow',
       signal: AbortSignal.timeout(12000),
     });
 
     if (!resp.ok) {
       return {
-        url: safeUrl.toString(),
-        title: safeUrl.hostname,
+        url: finalUrl.toString(),
+        title: finalUrl.hostname,
         metaDescription: '',
         textExcerpt: '',
         fetchedOk: false,
-        note: `HTTP ${resp.status} ${resp.statusText} returned by ${safeUrl.hostname}.`,
-      };
-    }
-
-    const finalUrl = resp.url ? new URL(resp.url) : safeUrl;
-    if (finalUrl.protocol !== 'https:' || finalUrl.hostname === 'localhost') {
-      return {
-        url: safeUrl.toString(),
-        title: safeUrl.hostname,
-        metaDescription: '',
-        textExcerpt: '',
-        fetchedOk: false,
-        note: 'Blocked unsafe redirect target.',
+        note: `HTTP ${resp.status} ${resp.statusText} returned by ${finalUrl.hostname}.`,
       };
     }
 

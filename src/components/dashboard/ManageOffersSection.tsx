@@ -103,6 +103,19 @@ export function ManageOffersSection({
     return map;
   }, []);
 
+  const inactiveOffers = useMemo(
+    () => offers.filter((o) => o.status !== 'Active'),
+    [offers]
+  );
+
+  const pendingOffers = useMemo(
+    () =>
+      offers.filter(
+        (o) => o.approvalStatus === 'Pending' || o.approvalStatus === 'In Review'
+      ),
+    [offers]
+  );
+
   const filteredOffers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return offers.filter((offer) => {
@@ -260,6 +273,31 @@ export function ManageOffersSection({
         >
           <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
           <span>{dbError}</span>
+        </div>
+      )}
+
+      {(inactiveOffers.length > 0 || pendingOffers.length > 0) && (
+        <div
+          role="status"
+          className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs sm:text-sm text-amber-800"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>
+              <strong className="font-semibold">Affiliate Offer Status Alert:</strong>{' '}
+              {inactiveOffers.length} offer(s) currently paused/inactive (linked public affiliate CTAs are automatically suppressed) ·{' '}
+              {pendingOffers.length} pending network approval.
+            </span>
+          </div>
+          {inactiveOffers.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setStatusFilter(statusFilter === 'Inactive' ? 'all' : 'Inactive')}
+              className="px-3 py-1.5 rounded-lg bg-[#10243A] text-white text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {statusFilter === 'Inactive' ? 'Show All Offers' : `View Inactive (${inactiveOffers.length})`}
+            </button>
+          )}
         </div>
       )}
 

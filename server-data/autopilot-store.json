@@ -11,7 +11,7 @@
       "defaultCategory": "Credit Cards",
       "trustTier": "official-gov",
       "respectRobotsTxt": true,
-      "lastCheckedAt": "2026-12-17T17:07:14.214Z",
+      "lastCheckedAt": "2026-12-16T20:36:48.345Z",
       "lastStatus": "ok",
       "lastError": null,
       "itemsDiscoveredCount": 15
@@ -26,7 +26,7 @@
       "defaultCategory": "Personal Loans",
       "trustTier": "official-gov",
       "respectRobotsTxt": true,
-      "lastCheckedAt": "2026-12-17T17:07:14.647Z",
+      "lastCheckedAt": "2026-12-16T20:36:48.786Z",
       "lastStatus": "ok",
       "lastError": null,
       "itemsDiscoveredCount": 10
@@ -41,7 +41,7 @@
       "defaultCategory": "Mortgages",
       "trustTier": "official-gov",
       "respectRobotsTxt": true,
-      "lastCheckedAt": "2026-12-17T17:07:14.904Z",
+      "lastCheckedAt": "2026-12-16T20:36:48.950Z",
       "lastStatus": "ok",
       "lastError": null,
       "itemsDiscoveredCount": 15
@@ -56,7 +56,7 @@
       "defaultCategory": "Banking and Savings",
       "trustTier": "official-gov",
       "respectRobotsTxt": true,
-      "lastCheckedAt": "2026-12-17T17:07:15.009Z",
+      "lastCheckedAt": "2026-12-16T20:36:49.046Z",
       "lastStatus": "ok",
       "lastError": null,
       "itemsDiscoveredCount": 10
@@ -71,7 +71,7 @@
       "defaultCategory": "Credit Building",
       "trustTier": "official-gov",
       "respectRobotsTxt": true,
-      "lastCheckedAt": "2026-12-17T17:07:15.419Z",
+      "lastCheckedAt": "2026-12-16T20:36:49.294Z",
       "lastStatus": "ok",
       "lastError": null,
       "itemsDiscoveredCount": 15
@@ -86,7 +86,7 @@
       "defaultCategory": "Business Loans",
       "trustTier": "official-gov",
       "respectRobotsTxt": true,
-      "lastCheckedAt": "2026-12-17T17:07:15.604Z",
+      "lastCheckedAt": "2026-12-16T20:36:49.485Z",
       "lastStatus": "ok",
       "lastError": null,
       "itemsDiscoveredCount": 15
@@ -101,7 +101,7 @@
       "defaultCategory": "Banking and Savings",
       "trustTier": "official-gov",
       "respectRobotsTxt": true,
-      "lastCheckedAt": "2026-12-17T17:07:15.734Z",
+      "lastCheckedAt": "2026-12-16T20:36:49.614Z",
       "lastStatus": "ok",
       "lastError": null,
       "itemsDiscoveredCount": 10
@@ -116,7 +116,7 @@
       "defaultCategory": "Business Loans",
       "trustTier": "official-gov",
       "respectRobotsTxt": true,
-      "lastCheckedAt": "2026-12-17T17:07:15.874Z",
+      "lastCheckedAt": "2026-12-16T20:36:49.743Z",
       "lastStatus": "ok",
       "lastError": null,
       "itemsDiscoveredCount": 10
@@ -131,7 +131,7 @@
       "defaultCategory": "Mortgages",
       "trustTier": "official-gov",
       "respectRobotsTxt": true,
-      "lastCheckedAt": "2026-12-17T17:07:17.137Z",
+      "lastCheckedAt": "2026-12-16T20:36:50.999Z",
       "lastStatus": "ok",
       "lastError": null,
       "itemsDiscoveredCount": 1
@@ -1676,28 +1676,12 @@
     "categoryRotationIndex": 0,
     "maxTopicsPerRun": 12,
     "maxDraftsPerRun": 2,
-    "lastRunAt": "2026-12-17T17:07:17.137Z",
+    "lastRunAt": "2026-12-16T20:36:50.999Z",
     "nextRunAt": null,
     "lastRunStatus": "success",
     "lastRunMessage": "Monitored 9 source(s): discovered 0 new topic(s), skipped 0 duplicate(s)."
   },
   "logs": [
-    {
-      "id": "log-1797527237137",
-      "startedAt": "2026-12-17T17:07:13.597Z",
-      "finishedAt": "2026-12-17T17:07:17.137Z",
-      "trigger": "manual",
-      "status": "success",
-      "sourcesChecked": 9,
-      "topicsDiscovered": 0,
-      "articlesResearched": 0,
-      "draftsGenerated": 0,
-      "autoPublishedCount": 0,
-      "duplicatesSkipped": 0,
-      "failedJobsCount": 0,
-      "message": "Monitored 9 source(s): discovered 0 new topic(s), skipped 0 duplicate(s).",
-      "errors": []
-    },
     {
       "id": "log-1797453410999",
       "startedAt": "2026-12-16T20:36:48.004Z",

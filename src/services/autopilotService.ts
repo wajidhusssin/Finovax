@@ -6,8 +6,22 @@ import {
   isArticleFreshForPublicDisplay,
   MAX_PUBLIC_ARTICLE_AGE_DAYS,
 } from '../utils/articleFreshness';
+import {
+  type AdminAutoLogoutSettings,
+  sanitizeAdminAutoLogoutSettings,
+  validateAdminAutoLogoutInput,
+} from '../utils/adminSecuritySettings';
+import {
+  type AdminSecurityEvent,
+  type PublicAdminSessionView,
+} from '../utils/adminSessions';
 
-export type { ArticleOfferMeta };
+export type {
+  ArticleOfferMeta,
+  AdminAutoLogoutSettings,
+  AdminSecurityEvent,
+  PublicAdminSessionView,
+};
 
 export type FinancialCategoryLabel =
   | 'Personal Loans'
@@ -158,6 +172,7 @@ export interface AutopilotSettings {
   nextRunAt: string | null;
   lastRunStatus: 'idle' | 'running' | 'success' | 'partial' | 'failed';
   lastRunMessage: string | null;
+  security?: AdminAutoLogoutSettings;
 }
 
 export interface AutopilotExecutionLog {
@@ -235,6 +250,39 @@ export interface PublicPublishedAutopilotArticle extends BlogArticle {
   sourceReferences?: SourceReference[];
 }
 
+// In-memory session binding token (never written to localStorage/sessionStorage)
+let inMemorySessionToken: string | null = null;
+let pendingRegisterPromise: Promise<PublicAdminSessionView | null> | null = null;
+
+type SessionTerminationCode = 'SESSION_REVOKED' | 'SESSION_EXPIRED';
+type SessionTerminationListener = (code: SessionTerminationCode, message: string) => void;
+const sessionTerminationListeners = new Set<SessionTerminationListener>();
+
+export function subscribeToRemoteSessionTermination(
+  listener: SessionTerminationListener
+): () => void {
+  sessionTerminationListeners.add(listener);
+  return () => {
+    sessionTerminationListeners.delete(listener);
+  };
+}
+
+function notifyRemoteSessionTermination(code: SessionTerminationCode, message: string): void {
+  inMemorySessionToken = null;
+  for (const listener of sessionTerminationListeners) {
+    try {
+      listener(code, message);
+    } catch {
+      // Ignore subscriber handler errors
+    }
+  }
+}
+
+export function clearInMemoryAdminSessionToken(): void {
+  inMemorySessionToken = null;
+  pendingRegisterPromise = null;
+}
+
 async function buildOwnerAuthHeaders(): Promise<Record<string, string>> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -251,21 +299,85 @@ async function buildOwnerAuthHeaders(): Promise<Record<string, string>> {
     headers['x-finovax-demo-owner'] = 'true';
   }
 
+  if (inMemorySessionToken) {
+    headers['x-finovax-session-token'] = inMemorySessionToken;
+  }
+
   return headers;
 }
 
-async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
+async function rawOwnerFetch<T>(
+  path: string,
+  init?: RequestInit
+): Promise<{ status: number; data: T & { ok?: boolean; code?: string; error?: string } }> {
   const authHeaders = await buildOwnerAuthHeaders();
   const resp = await fetch(path, {
+    credentials: 'same-origin',
     ...init,
     headers: {
       ...authHeaders,
       ...(init?.headers || {}),
     },
   });
-  const data = (await resp.json()) as T & { ok?: boolean; error?: string };
-  if (!resp.ok) {
-    throw new Error(data.error || `Request failed (${resp.status})`);
+  const data = (await resp.json()) as T & { ok?: boolean; code?: string; error?: string };
+  if (resp.status === 401 && (data.code === 'SESSION_REVOKED' || data.code === 'SESSION_EXPIRED')) {
+    notifyRemoteSessionTermination(
+      data.code,
+      data.error || 'Your admin session was closed remotely. Please sign in again.'
+    );
+  }
+  return { status: resp.status, data };
+}
+
+export async function registerAdminSession(options?: {
+  rememberMe?: boolean;
+}): Promise<PublicAdminSessionView | null> {
+  if (pendingRegisterPromise) {
+    return pendingRegisterPromise;
+  }
+
+  pendingRegisterPromise = (async () => {
+    const { status, data } = await rawOwnerFetch<{
+      ok: boolean;
+      currentSession?: PublicAdminSessionView;
+      sessionToken?: string | null;
+    }>('/api/autopilot/sessions/register', {
+      method: 'POST',
+      body: JSON.stringify({ rememberMe: Boolean(options?.rememberMe) }),
+    });
+
+    if (status < 200 || status >= 300) {
+      throw new Error(data.error || `Session registration failed (${status})`);
+    }
+    if (typeof data.sessionToken === 'string' && data.sessionToken) {
+      inMemorySessionToken = data.sessionToken;
+    }
+    return data.currentSession ?? null;
+  })();
+
+  try {
+    return await pendingRegisterPromise;
+  } finally {
+    pendingRegisterPromise = null;
+  }
+}
+
+async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  if (
+    !inMemorySessionToken &&
+    path !== '/api/autopilot/sessions/register' &&
+    path !== '/api/autopilot/sessions/logout'
+  ) {
+    try {
+      await registerAdminSession();
+    } catch (err) {
+      throw err instanceof Error ? err : new Error('Unable to register admin session.');
+    }
+  }
+
+  const { status, data } = await rawOwnerFetch<T>(path, init);
+  if (status < 200 || status >= 300) {
+    throw new Error(data.error || `Request failed (${status})`);
   }
   return data;
 }
@@ -432,6 +544,106 @@ export function updateAutopilotSettings(
     method: 'PUT',
     body: JSON.stringify(updates),
   });
+}
+
+export async function fetchAdminSecuritySettings(): Promise<{
+  ok: boolean;
+  securitySettings: AdminAutoLogoutSettings;
+}> {
+  const res = await apiRequest<{ ok: boolean; securitySettings: AdminAutoLogoutSettings }>(
+    '/api/autopilot/security-settings'
+  );
+  return {
+    ok: res.ok,
+    securitySettings: sanitizeAdminAutoLogoutSettings(res.securitySettings),
+  };
+}
+
+export async function updateAdminSecuritySettings(
+  input: AdminAutoLogoutSettings
+): Promise<{ ok: boolean; securitySettings: AdminAutoLogoutSettings }> {
+  const validation = validateAdminAutoLogoutInput(input);
+  if (!validation.ok || !validation.settings) {
+    throw new Error(validation.error || 'Invalid security settings.');
+  }
+  const res = await apiRequest<{ ok: boolean; securitySettings: AdminAutoLogoutSettings }>(
+    '/api/autopilot/security-settings',
+    {
+      method: 'PUT',
+      body: JSON.stringify(validation.settings),
+    }
+  );
+  return {
+    ok: res.ok,
+    securitySettings: sanitizeAdminAutoLogoutSettings(res.securitySettings),
+  };
+}
+
+export interface AdminSessionsListResponse {
+  ok: boolean;
+  currentSessionId: string;
+  sessions: PublicAdminSessionView[];
+  recentSecurityEvents: AdminSecurityEvent[];
+}
+
+export function fetchAdminSessions(): Promise<AdminSessionsListResponse> {
+  return apiRequest<AdminSessionsListResponse>('/api/autopilot/sessions');
+}
+
+export async function pollCurrentAdminSessionStatus(): Promise<PublicAdminSessionView | null> {
+  const res = await apiRequest<{ ok: boolean; session: PublicAdminSessionView }>(
+    '/api/autopilot/sessions/current'
+  );
+  return res.session ?? null;
+}
+
+export async function pingAdminSessionActivity(): Promise<void> {
+  if (!inMemorySessionToken) return;
+  try {
+    await rawOwnerFetch('/api/autopilot/sessions/activity', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+  } catch {
+    // Non-fatal background activity touch
+  }
+}
+
+export function revokeAdminSessionById(sessionId: string): Promise<AdminSessionsListResponse> {
+  return apiRequest<AdminSessionsListResponse>(
+    `/api/autopilot/sessions/${encodeURIComponent(sessionId)}/revoke`,
+    {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }
+  );
+}
+
+export function revokeAllOtherAdminSessions(): Promise<
+  AdminSessionsListResponse & { revokedCount: number }
+> {
+  return apiRequest<AdminSessionsListResponse & { revokedCount: number }>(
+    '/api/autopilot/sessions/revoke-others',
+    {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }
+  );
+}
+
+export async function logoutCurrentAdminSession(
+  reason: 'manual-logout' | 'inactivity-timeout' = 'manual-logout'
+): Promise<void> {
+  try {
+    await rawOwnerFetch('/api/autopilot/sessions/logout', {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    });
+  } catch {
+    // Ignore errors during teardown
+  } finally {
+    clearInMemoryAdminSessionToken();
+  }
 }
 
 export async function fetchPublicPublishedAutopilotArticles(): Promise<

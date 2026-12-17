@@ -1,10 +1,13 @@
 import {
   User,
+  browserLocalPersistence,
+  browserSessionPersistence,
   getIdToken,
   onAuthStateChanged,
   reload,
   sendEmailVerification,
   sendPasswordResetEmail,
+  setPersistence,
   signInWithEmailAndPassword,
   signOut,
 } from 'firebase/auth';
@@ -42,8 +45,23 @@ export interface AuthConfigurationStatus {
   mode: 'demo-prototype' | 'firebase-auth';
   serverAuthConnected: boolean;
   firebaseConfigured: boolean;
+  demoModeAllowed: boolean;
   providerLabel: string;
   setupInstructions: string;
+}
+
+export function isProductionEnvironment(): boolean {
+  const viteProd =
+    typeof import.meta !== 'undefined' &&
+    Boolean((import.meta as { env?: { PROD?: boolean } }).env?.PROD);
+  const nodeEnv = (
+    globalThis as { process?: { env?: Record<string, string | undefined> } }
+  ).process?.env?.NODE_ENV;
+  return viteProd || nodeEnv === 'production';
+}
+
+export function isDemoModeAllowed(): boolean {
+  return !isProductionEnvironment() && !getFirebaseConfigStatus().configured;
 }
 
 export function getAuthConfigurationStatus(): AuthConfigurationStatus {
@@ -54,9 +72,22 @@ export function getAuthConfigurationStatus(): AuthConfigurationStatus {
       mode: 'firebase-auth',
       serverAuthConnected: true,
       firebaseConfigured: true,
-      providerLabel: `Firebase Email/Password Auth (${firebaseStatus.projectId})`,
+      demoModeAllowed: false,
+      providerLabel: 'Secure Owner Authentication',
       setupInstructions:
-        'Restricted strictly to the authorized owner account. Public registration and Demo Mode access are disabled.',
+        'Sign in with your authorized owner credentials.',
+    };
+  }
+
+  if (isProductionEnvironment()) {
+    return {
+      mode: 'firebase-auth',
+      serverAuthConnected: false,
+      firebaseConfigured: false,
+      demoModeAllowed: false,
+      providerLabel: 'Firebase Authentication Configuration Required',
+      setupInstructions:
+        'Production access requires configured Firebase Authentication credentials. Demo Mode is disabled in production.',
     };
   }
 
@@ -64,9 +95,10 @@ export function getAuthConfigurationStatus(): AuthConfigurationStatus {
     mode: 'demo-prototype',
     serverAuthConnected: false,
     firebaseConfigured: false,
-    providerLabel: 'Local In-Memory Demo Session (Firebase Auth Not Configured)',
+    demoModeAllowed: true,
+    providerLabel: 'Local In-Memory Demo Session (Development Only)',
     setupInstructions:
-      'Firebase credentials are not configured yet. Demo login keeps sessions in browser memory only. Configure Firebase web credentials to enable owner-only Email/Password authentication.',
+      'Firebase credentials are not configured in this local environment. Demo login stores state in memory only and is automatically disabled in production.',
   };
 }
 
@@ -88,7 +120,6 @@ export function formatFirebaseAuthError(error: unknown): string {
     typeof error === 'object' && error !== null && 'code' in error
       ? String((error as { code?: unknown }).code ?? '')
       : '';
-  const message = error instanceof Error ? error.message : String(error ?? '');
 
   if (
     code === 'auth/invalid-credential' ||
@@ -101,18 +132,18 @@ export function formatFirebaseAuthError(error: unknown): string {
     return 'Please enter a valid email address.';
   }
   if (code === 'auth/too-many-requests') {
-    return 'Too many requests sent to Firebase Auth. Please wait a few minutes before trying again.';
+    return 'Too many authentication attempts. Please wait a few minutes before trying again.';
   }
   if (code === 'auth/operation-not-allowed') {
-    return 'Email/Password sign-in is disabled in Firebase Console. Enable Email/Password under Authentication > Sign-in method.';
+    return 'Email/Password sign-in is disabled for this project. Enable it in Firebase Console.';
   }
   if (code === 'auth/user-disabled') {
-    return 'This Firebase user account has been disabled in Firebase Authentication.';
+    return 'This account is currently disabled. Contact the workspace administrator.';
   }
   if (code === 'auth/network-request-failed') {
-    return 'Network error while contacting Firebase Authentication. Check your connection and try again.';
+    return 'Network error while contacting authentication services. Check your connection and try again.';
   }
-  return message || 'Firebase authentication request failed.';
+  return 'Authentication request failed. Verify your credentials and try again.';
 }
 
 /**
@@ -156,7 +187,7 @@ export async function verifyOwnerAccess(
     return {
       authorized: false,
       emailNotVerified: true,
-      error: `Email verification check: ${user.email || AUTHORIZED_OWNER_EMAIL} is NOT verified yet (user.emailVerified is false).`,
+      error: 'Your owner email address is not verified yet. Please verify your email before accessing the dashboard.',
     };
   }
 
@@ -165,7 +196,7 @@ export async function verifyOwnerAccess(
     if (!adminDoc.exists()) {
       return {
         authorized: false,
-        error: `Email is verified (emailVerified: true), but missing Firestore allowlist document at admins/${AUTHORIZED_OWNER_UID}.`,
+        error: 'Access denied: owner authorization record is missing or incomplete.',
       };
     }
 
@@ -173,7 +204,7 @@ export async function verifyOwnerAccess(
     if (adminData?.role !== undefined && adminData.role !== 'owner') {
       return {
         authorized: false,
-        error: `Access denied: admins/${AUTHORIZED_OWNER_UID} does not grant owner role.`,
+        error: 'Access denied: this account does not hold owner permissions.',
       };
     }
 
@@ -188,7 +219,8 @@ export async function verifyOwnerAccess(
 
 export async function signInOwnerWithFirebaseEmail(
   email: string,
-  password: string
+  password: string,
+  rememberMe = false
 ): Promise<AuthResult> {
   const instances = getFirebaseInstances();
   if (!instances) {
@@ -222,6 +254,10 @@ export async function signInOwnerWithFirebaseEmail(
   }
 
   try {
+    await setPersistence(
+      instances.auth,
+      rememberMe ? browserLocalPersistence : browserSessionPersistence
+    );
     const cred = await signInWithEmailAndPassword(instances.auth, cleanEmail, password);
     await refreshFirebaseUserState(cred.user);
 
@@ -236,14 +272,15 @@ export async function signInOwnerWithFirebaseEmail(
 
     if (!cred.user.emailVerified) {
       // Keep the owner signed in only at the login verification panel so sendEmailVerification()
-      // and reload()/getIdToken(true) can run without creating another account. Dashboard stays locked.
+      // and verification checks can run cleanly while the dashboard stays locked.
       return {
         ok: false,
         verificationPending: {
           email: cred.user.email || cleanEmail,
           uid: cred.user.uid,
           emailVerified: false,
-          message: `Signed in to Firebase Authentication, and checked account state with reload() and getIdToken(true): your email (${cred.user.email || cleanEmail}) is NOT verified yet (emailVerified: false).`,
+          message:
+            'Your email address has not been verified yet. Confirm your email link, then refresh your verification status to unlock the Owner Dashboard.',
         },
       };
     }
@@ -257,7 +294,7 @@ export async function signInOwnerWithFirebaseEmail(
     return {
       ok: true,
       session: userToOwnerSession(cred.user),
-      verificationMessage: `Verified account state via reload() and getIdToken(true): ${cred.user.email} is verified (emailVerified: true).`,
+      verificationMessage: 'Owner account verified.',
     };
   } catch (error) {
     return { ok: false, error: formatFirebaseAuthError(error) };
@@ -337,7 +374,8 @@ export async function refreshSignedInOwnerVerification(): Promise<AuthResult> {
           email: currentUser.email || AUTHORIZED_OWNER_EMAIL,
           uid: currentUser.uid,
           emailVerified: false,
-          message: `Refreshed account state via reload() and getIdToken(true): ${currentUser.email} is still NOT verified (emailVerified: false).`,
+          message:
+            'Your email address is still pending verification. Click the verification link in your inbox, then refresh your status.',
         },
       };
     }
@@ -347,14 +385,14 @@ export async function refreshSignedInOwnerVerification(): Promise<AuthResult> {
       return {
         ok: false,
         error: access.error,
-        verificationMessage: `Email is verified (emailVerified: true), but Firestore owner authorization failed.`,
+        verificationMessage: 'Email verified, but owner authorization could not be confirmed.',
       };
     }
 
     return {
       ok: true,
       session: userToOwnerSession(currentUser),
-      verificationMessage: `Verified account state via reload() and getIdToken(true): ${currentUser.email} is verified (emailVerified: true).`,
+      verificationMessage: 'Owner account verified.',
     };
   } catch (error) {
     return {
@@ -371,8 +409,9 @@ export async function sendOwnerPasswordReset(
   if (!instances) {
     return {
       ok: false,
-      message:
-        'Password reset emails are available once Firebase Authentication is configured. In Demo Mode, use Open Local Demo Mode or any 6+ character password.',
+      message: isProductionEnvironment()
+        ? 'Firebase Authentication is required in production before password reset links can be issued.'
+        : 'Password reset emails are available once Firebase Authentication is configured.',
     };
   }
 
@@ -380,7 +419,7 @@ export async function sendOwnerPasswordReset(
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
     return {
       ok: false,
-      message: 'Please enter the authorized owner email address before requesting a reset link.',
+      message: 'Please enter a valid email address before requesting a reset link.',
     };
   }
 
@@ -388,7 +427,7 @@ export async function sendOwnerPasswordReset(
     return {
       ok: false,
       message:
-        'Access denied: password resets can only be issued for the authorized owner account.',
+        'Unable to issue a password reset link. Verify that you entered the authorized owner email address.',
     };
   }
 
@@ -396,7 +435,8 @@ export async function sendOwnerPasswordReset(
     await sendPasswordResetEmail(instances.auth, cleanEmail);
     return {
       ok: true,
-      message: `Password reset email sent to ${cleanEmail}. Check your inbox (and spam folder) to choose a new password, then return here to sign in.`,
+      message:
+        'If this address is authorized, a password reset link has been sent. Check your inbox and spam folder, then return here to sign in.',
     };
   } catch (error) {
     return {
@@ -455,7 +495,8 @@ export function subscribeToOwnerAuth(
         email: user.email || AUTHORIZED_OWNER_EMAIL,
         uid: user.uid,
         emailVerified: false,
-        message: `Signed in as ${user.email || AUTHORIZED_OWNER_EMAIL}, and checked with reload() + getIdToken(true): emailVerified is false. Please verify your email before opening the dashboard.`,
+        message:
+          'Your owner email is pending verification. Verify your email address, then click Refresh Verification Status to continue.',
       });
       return;
     }
@@ -476,15 +517,15 @@ export function subscribeToOwnerAuth(
 }
 
 /**
- * Validates login fields and creates an isolated in-memory demo session ONLY when Firebase is unconfigured.
- * Refuses execution once Firebase credentials are configured so Demo Mode cannot bypass owner auth.
+ * Validates login fields and creates an isolated in-memory demo session ONLY in non-production
+ * when Firebase is unconfigured. Never permitted in production or when Firebase Auth is configured.
  */
 export function signInWithDemoCredentials(email: string, password: string): AuthResult {
-  if (getFirebaseConfigStatus().configured) {
+  if (getFirebaseConfigStatus().configured || isProductionEnvironment()) {
     return {
       ok: false,
       error:
-        'Demo Mode is disabled because Firebase Authentication is active. Sign in with your authorized owner email and password.',
+        'Demo Mode is disabled in production and whenever Firebase Authentication is active. Sign in with your authorized owner email and password.',
     };
   }
 
@@ -518,11 +559,11 @@ export function signInWithDemoCredentials(email: string, password: string): Auth
 }
 
 export function createQuickDemoSession(): AuthResult {
-  if (getFirebaseConfigStatus().configured) {
+  if (getFirebaseConfigStatus().configured || isProductionEnvironment()) {
     return {
       ok: false,
       error:
-        'Demo Mode is disabled because Firebase Authentication is active. Sign in with your authorized owner email and password.',
+        'Demo Mode is disabled in production and whenever Firebase Authentication is active. Sign in with your authorized owner email and password.',
     };
   }
 

@@ -60,27 +60,42 @@ export function Header({
       : activeOffers;
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(false);
   const [searchFocused, setSearchFocused] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const searchContainerRef = useRef<HTMLDivElement>(null);
+  const desktopSidebarRef = useRef<HTMLDivElement>(null);
+  const desktopSidebarToggleRef = useRef<HTMLButtonElement>(null);
+  const desktopSidebarCloseRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
+      const target = event.target as Node;
+      if (dropdownRef.current && !dropdownRef.current.contains(target)) {
         setCategoriesOpen(false);
       }
-      if (
-        searchContainerRef.current &&
-        !searchContainerRef.current.contains(event.target as Node)
-      ) {
+      if (searchContainerRef.current && !searchContainerRef.current.contains(target)) {
         setSearchFocused(false);
+      }
+      if (
+        desktopSidebarOpen &&
+        desktopSidebarRef.current &&
+        !desktopSidebarRef.current.contains(target) &&
+        !desktopSidebarToggleRef.current?.contains(target)
+      ) {
+        setDesktopSidebarOpen(false);
       }
     }
     function handleEscape(event: KeyboardEvent) {
       if (event.key === 'Escape') {
+        const wasDesktopOpen = desktopSidebarOpen;
         setCategoriesOpen(false);
         setMobileMenuOpen(false);
+        setDesktopSidebarOpen(false);
         setSearchFocused(false);
+        if (wasDesktopOpen) {
+          requestAnimationFrame(() => desktopSidebarToggleRef.current?.focus());
+        }
       }
     }
     document.addEventListener('mousedown', handleClickOutside);
@@ -89,7 +104,13 @@ export function Header({
       document.removeEventListener('mousedown', handleClickOutside);
       document.removeEventListener('keydown', handleEscape);
     };
-  }, []);
+  }, [desktopSidebarOpen]);
+
+  useEffect(() => {
+    if (desktopSidebarOpen) {
+      requestAnimationFrame(() => desktopSidebarCloseRef.current?.focus());
+    }
+  }, [desktopSidebarOpen]);
 
   const isCategoryPage = PRODUCT_CATEGORIES.some((cat) => cat.slug === currentPage);
   const hasQuery = searchQuery.trim().length > 0;
@@ -99,6 +120,7 @@ export function Header({
   const handleLinkClick = (page: PageSlug) => {
     setCategoriesOpen(false);
     setMobileMenuOpen(false);
+    setDesktopSidebarOpen(false);
     setSearchFocused(false);
     onNavigate(page);
   };
@@ -107,11 +129,13 @@ export function Header({
     e.preventDefault();
     setCategoriesOpen(false);
     setMobileMenuOpen(false);
+    setDesktopSidebarOpen(false);
     setSearchFocused(false);
     onSearchSubmit();
   };
 
   return (
+    <>
     <header className="sticky top-0 z-40 bg-[#0A101C]/95 backdrop-blur-md border-b border-[#263449]">
       {/* Latest Offers Marquee Banner */}
       <div className="marquee-banner-strip bg-[#070D18] border-b border-[#263449] py-1.5 px-4 overflow-hidden relative text-xs font-medium transition-colors">
@@ -182,7 +206,7 @@ export function Header({
         </div>
       </div>
 
-      <div className="max-w-[1200px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4 lg:gap-5">
+      <div className="max-w-[1200px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
         {/* Zone 1: Single-line Brand Wordmark */}
         <a
           href={getPathForPage('home')}
@@ -198,7 +222,7 @@ export function Header({
         {/* Zone 2: Concise single-line navigation links */}
         <nav
           aria-label="Primary Navigation"
-          className="hidden lg:flex items-center gap-4 xl:gap-6 text-sm font-medium text-[#94A3B8]"
+          className="hidden lg:flex items-center gap-6 text-sm font-medium text-[#94A3B8]"
         >
           <div className="relative" ref={dropdownRef}>
             <button
@@ -323,31 +347,40 @@ export function Header({
           </a>
         </nav>
 
-        {/* Zone 3: Theme Toggle + Admin Login + Compare Action + Mobile Drawer Toggle */}
-        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+        {/* Zone 3: Theme Toggle + 1 Primary Action + Compact Desktop Menu Icon + Mobile Drawer Toggle */}
+        <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
           <ThemeToggleButton theme={theme} onToggle={onToggleTheme} />
-
-          <a
-            href={getPathForPage('admin')}
-            onClick={(e) => {
-              e.preventDefault();
-              handleLinkClick('admin');
-            }}
-            className="hidden md:inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold text-[#34D399] border border-[#10B981]/50 bg-transparent hover:bg-[#10B981]/15 hover:border-[#10B981] hover:text-white rounded-xl transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#10B981]"
-          >
-            <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span>Admin Login</span>
-          </a>
 
           <button
             type="button"
             onClick={() => {
               setMobileMenuOpen(false);
+              setDesktopSidebarOpen(false);
               onCompareClick();
             }}
             className="hidden sm:inline-flex items-center justify-center px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-[#10B981] hover:bg-[#059669] rounded-xl shadow-xs transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
           >
             Compare Products
+          </button>
+
+          <button
+            ref={desktopSidebarToggleRef}
+            type="button"
+            aria-label={desktopSidebarOpen ? 'Close quick menu' : 'Open quick menu'}
+            aria-expanded={desktopSidebarOpen}
+            aria-controls="desktop-quick-sidebar"
+            onClick={() => {
+              setCategoriesOpen(false);
+              setSearchFocused(false);
+              setDesktopSidebarOpen((prev) => !prev);
+            }}
+            className="hidden lg:inline-flex items-center justify-center w-10 h-10 rounded-xl border border-[#263449] bg-[#151F30] text-[#94A3B8] hover:text-white hover:border-[#10B981]/50 hover:bg-[#1C293B] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#10B981]"
+          >
+            {desktopSidebarOpen ? (
+              <X className="w-4 h-4" aria-hidden="true" />
+            ) : (
+              <Menu className="w-4 h-4" aria-hidden="true" />
+            )}
           </button>
 
           <button
@@ -585,33 +618,140 @@ export function Header({
               </div>
             </div>
 
-            <div className="space-y-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                onCompareClick();
+              }}
+              className="w-full py-3 px-4 rounded-xl bg-[#10B981] hover:bg-[#059669] text-white text-sm font-semibold transition-colors cursor-pointer"
+            >
+              Compare Financial Products
+            </button>
+
+            <div className="border-t border-[#263449] pt-3">
               <a
                 href={getPathForPage('admin')}
                 onClick={(e) => {
                   e.preventDefault();
                   handleLinkClick('admin');
                 }}
-                className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border border-[#10B981]/50 bg-transparent hover:bg-[#10B981]/15 hover:border-[#10B981] text-[#34D399] hover:text-white text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#10B981]"
+                className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border border-[#263449] bg-[#151F30] hover:bg-[#1C293B] hover:border-[#10B981]/50 text-xs font-medium text-[#94A3B8] hover:text-white transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#10B981]"
               >
-                <Lock className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>Admin Login</span>
+                <span className="inline-flex items-center gap-2">
+                  <Lock className="w-3.5 h-3.5 text-[#10B981]/80 shrink-0" aria-hidden="true" />
+                  <span>Admin Login</span>
+                </span>
+                <ArrowRight className="w-3.5 h-3.5 opacity-60" aria-hidden="true" />
               </a>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileMenuOpen(false);
-                  onCompareClick();
-                }}
-                className="w-full py-3 px-4 rounded-xl bg-[#10B981] hover:bg-[#059669] text-white text-sm font-semibold transition-colors cursor-pointer"
-              >
-                Compare Financial Products
-              </button>
             </div>
           </div>
         </div>
       )}
     </header>
+
+    {/* Desktop Slide-Out Menu from Right */}
+    {desktopSidebarOpen && (
+      <div className="hidden lg:block fixed inset-0 z-50">
+        <div
+          className="fixed inset-0 bg-[#0B1220]/80 backdrop-blur-xs transition-opacity"
+          aria-hidden="true"
+          onClick={() => setDesktopSidebarOpen(false)}
+        />
+
+        <aside
+          ref={desktopSidebarRef}
+          id="desktop-quick-sidebar"
+          role="dialog"
+          aria-modal="true"
+          aria-label="FinovaX navigation menu"
+          className="fixed right-0 top-0 bottom-0 w-full max-w-xs bg-[#0A101C] border-l border-[#263449] shadow-[0_24px_60px_rgba(0,0,0,0.65)] flex flex-col justify-between p-6 overflow-y-auto"
+        >
+          <div className="space-y-6">
+            <div className="flex items-center justify-between gap-3 pb-4 border-b border-[#263449]">
+              <FinovaXLogo size="sm" />
+              <button
+                ref={desktopSidebarCloseRef}
+                type="button"
+                aria-label="Close quick menu"
+                onClick={() => {
+                  setDesktopSidebarOpen(false);
+                  requestAnimationFrame(() => desktopSidebarToggleRef.current?.focus());
+                }}
+                className="inline-flex items-center justify-center w-9 h-9 rounded-xl border border-[#263449] bg-[#151F30] text-[#94A3B8] hover:text-white hover:border-[#10B981]/50 transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#10B981]"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8] px-1">
+                Navigation &amp; Guides
+              </p>
+              <nav aria-label="Quick sidebar navigation" className="flex flex-col gap-1 text-sm">
+                {[
+                  { slug: 'home' as PageSlug, label: 'Home' },
+                  { slug: 'blog' as PageSlug, label: 'Financial Guides' },
+                  { slug: 'about' as PageSlug, label: 'About Us' },
+                  { slug: 'editorial-policy' as PageSlug, label: 'Editorial Policy' },
+                  { slug: 'financial-content-policy' as PageSlug, label: 'Financial Content Policy' },
+                  { slug: 'affiliate-disclosure' as PageSlug, label: 'Affiliate Disclosure' },
+                  { slug: 'privacy' as PageSlug, label: 'Privacy Policy' },
+                  { slug: 'contact' as PageSlug, label: 'Contact' },
+                ].map((item) => {
+                  const active = currentPage === item.slug;
+                  return (
+                    <a
+                      key={item.slug}
+                      href={getPathForPage(item.slug)}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        handleLinkClick(item.slug);
+                      }}
+                      className={`px-3 py-2 rounded-xl font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#10B981] ${
+                        active
+                          ? 'bg-[#10B981]/15 text-white border border-[#10B981]/30'
+                          : 'text-[#94A3B8] hover:bg-[#151F30] hover:text-white'
+                      }`}
+                    >
+                      {item.label}
+                    </a>
+                  );
+                })}
+              </nav>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setDesktopSidebarOpen(false);
+                onCompareClick();
+              }}
+              className="w-full py-2.5 px-4 rounded-xl bg-[#10B981] hover:bg-[#059669] text-white text-sm font-semibold transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+            >
+              Compare Products
+            </button>
+          </div>
+
+          <div className="pt-4 mt-6 border-t border-[#263449]">
+            <a
+              href={getPathForPage('admin')}
+              onClick={(e) => {
+                e.preventDefault();
+                handleLinkClick('admin');
+              }}
+              className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border border-[#263449] bg-[#151F30] hover:bg-[#1C293B] hover:border-[#10B981]/50 text-xs font-medium text-[#94A3B8] hover:text-white transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#10B981]"
+            >
+              <span className="inline-flex items-center gap-2">
+                <Lock className="w-3.5 h-3.5 text-[#10B981]/80 shrink-0" aria-hidden="true" />
+                <span>Admin Login</span>
+              </span>
+              <ArrowRight className="w-3.5 h-3.5 opacity-60" aria-hidden="true" />
+            </a>
+          </div>
+        </aside>
+      </div>
+    )}
+    </>
   );
 }

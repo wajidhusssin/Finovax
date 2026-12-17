@@ -1679,7 +1679,12 @@
     "lastRunAt": "2026-12-16T20:36:50.999Z",
     "nextRunAt": null,
     "lastRunStatus": "success",
-    "lastRunMessage": "Monitored 9 source(s): discovered 0 new topic(s), skipped 0 duplicate(s)."
+    "lastRunMessage": "Monitored 9 source(s): discovered 0 new topic(s), skipped 0 duplicate(s).",
+    "security": {
+      "autoLogoutEnabled": true,
+      "inactivityTimeoutMinutes": 5,
+      "warningBeforeLogoutSeconds": 30
+    }
   },
   "logs": [
     {
@@ -1867,9 +1872,79 @@
     {
       "title": "What Lenders Check Before Extending a Small Business Term Loan or Line of Credit",
       "slug": "preparing-small-business-financing-packet"
+    },
+    {
+      "title": "Understanding the U.S. Treasury Average Interest Rates: What It Means for Borrowers",
+      "slug": "understanding-the-u-s-treasury-average-interest-rates-what-it-means-for-borrowers"
+    },
+    {
+      "title": "How to Choose the Best Personal Loan in the USA",
+      "slug": "how-to-choose-the-best-personal-loan-in-the-usa"
     }
   ],
   "weeklyQuotas": {},
   "schedulerLocks": {},
-  "pausedOfferIds": []
+  "pausedOfferIds": [],
+  "adminSessions": [
+    {
+      "sessionId": "sess_15b91901120e4310ae79b5403d67c64c",
+      "ownerUid": "jjSzcoeDcNhewUk5NgL5IyGqU4T2",
+      "tokenHash": "d9d97556a48457c157ba8914d05fd5dda0fc370190420d9be5f8ea65dfc3d7df",
+      "firebaseAuthTime": 1797538271,
+      "authMode": "firebase",
+      "ipAddress": "169.254.169.126",
+      "lastIpAddress": "169.254.169.126",
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+      "browser": "Chrome 159",
+      "os": "Windows",
+      "deviceType": "Desktop",
+      "loginAt": "2026-12-17T20:11:14.721Z",
+      "lastActivityAt": "2026-12-17T20:11:14.721Z",
+      "expiresAt": "2026-12-18T20:11:14.721Z",
+      "status": "active",
+      "revokedAt": null,
+      "revokedBySessionId": null,
+      "revokeReason": null
+    },
+    {
+      "sessionId": "sess_1fe475ed9e3e49dda78c2940e3456fbb",
+      "ownerUid": "jjSzcoeDcNhewUk5NgL5IyGqU4T2",
+      "tokenHash": "e100e5ce4cad6913493302e359a5c9d9f8c5c488df3bd24c420d995ce1fcc991",
+      "firebaseAuthTime": 1797538109,
+      "authMode": "firebase",
+      "ipAddress": "169.254.169.126",
+      "lastIpAddress": "169.254.169.126",
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+      "browser": "Chrome 159",
+      "os": "Windows",
+      "deviceType": "Desktop",
+      "loginAt": "2026-12-17T20:08:31.916Z",
+      "lastActivityAt": "2026-12-17T20:08:31.916Z",
+      "expiresAt": "2026-12-18T20:08:31.916Z",
+      "status": "active",
+      "revokedAt": null,
+      "revokedBySessionId": null,
+      "revokeReason": null
+    }
+  ],
+  "adminSecurityEvents": [
+    {
+      "id": "sec_568271ff4635",
+      "timestamp": "2026-12-17T20:11:14.721Z",
+      "eventType": "session-created",
+      "sessionId": "sess_15b91901120e4310ae79b5403d67c64c",
+      "actorSessionId": "sess_15b91901120e4310ae79b5403d67c64c",
+      "ipAddress": "169.254.169.126",
+      "summary": "Admin session started (Chrome 159 on Windows)."
+    },
+    {
+      "id": "sec_f3317c76e58c",
+      "timestamp": "2026-12-17T20:08:31.916Z",
+      "eventType": "session-created",
+      "sessionId": "sess_1fe475ed9e3e49dda78c2940e3456fbb",
+      "actorSessionId": "sess_1fe475ed9e3e49dda78c2940e3456fbb",
+      "ipAddress": "169.254.169.126",
+      "summary": "Admin session started (Chrome 159 on Windows)."
+    }
+  ]
 }

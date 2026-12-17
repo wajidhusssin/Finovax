@@ -1,12 +1,15 @@
-import { useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  Clock,
   Copy,
   Download,
   Info,
+  Lock,
   Play,
   RotateCcw,
+  ShieldCheck,
   X,
 } from 'lucide-react';
 import {
@@ -36,6 +39,19 @@ import {
   ManagedOffer,
 } from '../../types/dashboard';
 import { DemoPerformanceChart } from './DashboardCharts';
+import { AdminActiveSessionsPanel } from './AdminActiveSessionsPanel';
+import {
+  AdminAutoLogoutSettings,
+  DEFAULT_ADMIN_AUTO_LOGOUT_SETTINGS,
+  MAX_INACTIVITY_TIMEOUT_MINUTES,
+  MAX_WARNING_SECONDS,
+  MIN_INACTIVITY_TIMEOUT_MINUTES,
+  MIN_WARNING_SECONDS,
+  formatActiveAutoLogoutSummary,
+  getMaxAllowedWarningSeconds,
+  validateAdminAutoLogoutInput,
+} from '../../utils/adminSecuritySettings';
+import { AdminSecurityEvent, PublicAdminSessionView } from '../../utils/adminSessions';
 
 /* 6. Affiliate Link Tracking */
 interface LinkTrackingSectionProps {
@@ -1110,13 +1126,43 @@ interface OwnerSettingsProps {
   session: DemoOwnerSession;
   offers: ManagedOffer[];
   dbStatus: DatabaseRuntimeStatus;
+  securitySettings: AdminAutoLogoutSettings;
+  isLoadingSecuritySettings: boolean;
+  securitySettingsError: string | null;
+  onSaveSecuritySettings: (
+    next: AdminAutoLogoutSettings
+  ) => Promise<{ ok: boolean; settings?: AdminAutoLogoutSettings; error?: string }>;
+  activeSessions: PublicAdminSessionView[];
+  recentSecurityEvents: AdminSecurityEvent[];
+  isLoadingSessions: boolean;
+  sessionsError: string | null;
+  revokingSessionId: string | null;
+  isRevokingAllOtherSessions: boolean;
+  onRefreshSessions: () => Promise<void>;
+  onRevokeSession: (sessionId: string) => Promise<{ ok: boolean; error?: string }>;
+  onRevokeAllOtherSessions: () => Promise<{ ok: boolean; revokedCount?: number; error?: string }>;
   onResetAllData: () => void;
 }
+
+const TIMEOUT_PRESET_MINUTES = [1, 5, 10, 15, 30, 60] as const;
 
 export function OwnerSettingsSection({
   session,
   offers,
   dbStatus,
+  securitySettings,
+  isLoadingSecuritySettings,
+  securitySettingsError,
+  onSaveSecuritySettings,
+  activeSessions,
+  recentSecurityEvents,
+  isLoadingSessions,
+  sessionsError,
+  revokingSessionId,
+  isRevokingAllOtherSessions,
+  onRefreshSessions,
+  onRevokeSession,
+  onRevokeAllOtherSessions,
   onResetAllData,
 }: OwnerSettingsProps) {
   const [resetDone, setResetDone] = useState(false);
@@ -1125,6 +1171,89 @@ export function OwnerSettingsSection({
   const [verificationStatusText, setVerificationStatusText] = useState<string | null>(null);
   const [isCheckingVerification, setIsCheckingVerification] = useState(false);
   const [showSendVerifyBtn, setShowSendVerifyBtn] = useState(false);
+
+  const [draftAutoLogoutEnabled, setDraftAutoLogoutEnabled] = useState<boolean>(
+    securitySettings.autoLogoutEnabled
+  );
+  const [draftTimeoutInput, setDraftTimeoutInput] = useState<string>(
+    String(securitySettings.inactivityTimeoutMinutes)
+  );
+  const [draftWarningInput, setDraftWarningInput] = useState<string>(
+    String(securitySettings.warningBeforeLogoutSeconds)
+  );
+  const [isSavingSecurity, setIsSavingSecurity] = useState(false);
+  const [securitySaveNotice, setSecuritySaveNotice] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  useEffect(() => {
+    setDraftAutoLogoutEnabled(securitySettings.autoLogoutEnabled);
+    setDraftTimeoutInput(String(securitySettings.inactivityTimeoutMinutes));
+    setDraftWarningInput(String(securitySettings.warningBeforeLogoutSeconds));
+  }, [
+    securitySettings.autoLogoutEnabled,
+    securitySettings.inactivityTimeoutMinutes,
+    securitySettings.warningBeforeLogoutSeconds,
+  ]);
+
+  const parsedDraftTimeout = Number(draftTimeoutInput.trim());
+  const parsedDraftWarning = Number(draftWarningInput.trim());
+  const draftValidation = validateAdminAutoLogoutInput({
+    autoLogoutEnabled: draftAutoLogoutEnabled,
+    inactivityTimeoutMinutes:
+      draftTimeoutInput.trim() === '' ? Number.NaN : parsedDraftTimeout,
+    warningBeforeLogoutSeconds:
+      draftWarningInput.trim() === '' ? Number.NaN : parsedDraftWarning,
+  });
+  const maxWarningForDraft = getMaxAllowedWarningSeconds(
+    Number.isFinite(parsedDraftTimeout)
+      ? parsedDraftTimeout
+      : DEFAULT_ADMIN_AUTO_LOGOUT_SETTINGS.inactivityTimeoutMinutes
+  );
+  const presetValue = TIMEOUT_PRESET_MINUTES.includes(
+    parsedDraftTimeout as (typeof TIMEOUT_PRESET_MINUTES)[number]
+  )
+    ? String(parsedDraftTimeout)
+    : 'custom';
+  const hasUnsavedSecurityChanges =
+    draftAutoLogoutEnabled !== securitySettings.autoLogoutEnabled ||
+    parsedDraftTimeout !== securitySettings.inactivityTimeoutMinutes ||
+    parsedDraftWarning !== securitySettings.warningBeforeLogoutSeconds;
+
+  const handleSaveSecuritySubmit = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (isSavingSecurity) return;
+    setSecuritySaveNotice(null);
+
+    if (!draftValidation.ok || !draftValidation.settings) {
+      setSecuritySaveNotice({
+        type: 'error',
+        text: draftValidation.error || 'Please fix the invalid security values before saving.',
+      });
+      return;
+    }
+
+    setIsSavingSecurity(true);
+    try {
+      const result = await onSaveSecuritySettings(draftValidation.settings);
+      if (!result.ok) {
+        setSecuritySaveNotice({
+          type: 'error',
+          text: result.error || 'Unable to save security settings.',
+        });
+        return;
+      }
+      setSecuritySaveNotice({
+        type: 'success',
+        text: result.settings?.autoLogoutEnabled
+          ? `Security settings saved and applied immediately: auto-logout after ${result.settings.inactivityTimeoutMinutes} minute(s) with ${result.settings.warningBeforeLogoutSeconds}s countdown warning.`
+          : 'Security settings saved and applied immediately: automatic inactivity logout is now disabled.',
+      });
+    } finally {
+      setIsSavingSecurity(false);
+    }
+  };
 
   const handleRefreshAccountVerification = async () => {
     if (session.authMode !== 'firebase') {
@@ -1189,6 +1318,245 @@ export function OwnerSettingsSection({
 
   return (
     <div className="space-y-6">
+      {/* Settings -> Security: Configurable Automatic Inactivity Logout */}
+      <section
+        id="admin-security-settings"
+        aria-labelledby="admin-security-heading"
+        className="fintech-card p-6 space-y-5"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+          <div className="flex items-start gap-3">
+            <div className="w-9 h-9 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center shrink-0 mt-0.5">
+              <Lock className="w-4 h-4 text-[#059669]" aria-hidden="true" />
+            </div>
+            <div>
+              <h2
+                id="admin-security-heading"
+                className="font-display text-base font-bold text-[#10243A]"
+              >
+                Security — Automatic Inactivity Logout
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
+                Automatically sign out inactive Admin Console sessions across open tabs after a configurable idle period.
+              </p>
+            </div>
+          </div>
+
+          <div
+            data-testid="active-auto-logout-summary"
+            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold text-[#10243A] shrink-0"
+          >
+            <Clock className="w-3.5 h-3.5 text-[#059669] shrink-0" aria-hidden="true" />
+            <span>
+              Active:{' '}
+              {isLoadingSecuritySettings
+                ? 'Loading policy...'
+                : formatActiveAutoLogoutSummary(securitySettings)}
+            </span>
+          </div>
+        </div>
+
+        {securitySettingsError && (
+          <div
+            role="alert"
+            className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-2.5 text-xs font-medium text-amber-800 flex items-start gap-2"
+          >
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>{securitySettingsError} Safe defaults remain active.</span>
+          </div>
+        )}
+
+        <form onSubmit={handleSaveSecuritySubmit} noValidate className="space-y-5">
+          {/* Enable / Disable Toggle */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-1">
+              <label
+                htmlFor="security-auto-logout-enabled"
+                className="text-sm font-bold text-[#10243A] cursor-pointer"
+              >
+                Enable Automatic Logout
+              </label>
+              <p className="text-xs text-slate-600">
+                When enabled, mouse, keyboard, scrolling, and touch activity reset the timer; background polling never extends idle sessions.
+              </p>
+            </div>
+
+            <label className="inline-flex items-center gap-2.5 shrink-0 cursor-pointer select-none">
+              <input
+                id="security-auto-logout-enabled"
+                type="checkbox"
+                checked={draftAutoLogoutEnabled}
+                disabled={isSavingSecurity}
+                onChange={(e) => {
+                  setDraftAutoLogoutEnabled(e.target.checked);
+                  if (securitySaveNotice) setSecuritySaveNotice(null);
+                }}
+                className="w-4 h-4 rounded accent-[#10B981] cursor-pointer"
+              />
+              <span className="text-xs font-semibold text-[#10243A]">
+                {draftAutoLogoutEnabled ? 'Enabled' : 'Disabled'}
+              </span>
+            </label>
+          </div>
+
+          {!draftAutoLogoutEnabled && (
+            <div
+              role="status"
+              className="rounded-xl bg-amber-50 border border-amber-200 px-4 py-3 text-xs font-medium text-amber-900 flex items-start gap-2"
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-700" aria-hidden="true" />
+              <span>
+                Disabling automatic logout keeps your authenticated Admin Console active until you manually sign out or close your session. Save settings to apply this change.
+              </span>
+            </div>
+          )}
+
+          {/* Timeout + Warning Controls */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="space-y-2">
+              <label
+                htmlFor="security-inactivity-minutes"
+                className="block text-xs font-bold text-[#10243A]"
+              >
+                Inactivity Timeout ({MIN_INACTIVITY_TIMEOUT_MINUTES}–{MAX_INACTIVITY_TIMEOUT_MINUTES} minutes)
+              </label>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <select
+                  aria-label="Inactivity timeout presets"
+                  value={presetValue}
+                  disabled={isSavingSecurity}
+                  onChange={(e) => {
+                    if (e.target.value !== 'custom') {
+                      setDraftTimeoutInput(e.target.value);
+                      if (securitySaveNotice) setSecuritySaveNotice(null);
+                    }
+                  }}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs sm:text-sm font-medium"
+                >
+                  <option value="1">1 minute (Minimum)</option>
+                  <option value="5">5 minutes (Default)</option>
+                  <option value="10">10 minutes</option>
+                  <option value="15">15 minutes</option>
+                  <option value="30">30 minutes</option>
+                  <option value="60">60 minutes (Maximum)</option>
+                  <option value="custom">Custom value</option>
+                </select>
+
+                <input
+                  id="security-inactivity-minutes"
+                  type="number"
+                  min={MIN_INACTIVITY_TIMEOUT_MINUTES}
+                  max={MAX_INACTIVITY_TIMEOUT_MINUTES}
+                  step={1}
+                  disabled={isSavingSecurity}
+                  value={draftTimeoutInput}
+                  onChange={(e) => {
+                    setDraftTimeoutInput(e.target.value);
+                    if (securitySaveNotice) setSecuritySaveNotice(null);
+                  }}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs sm:text-sm font-mono tabular-nums"
+                />
+              </div>
+
+              <p className="text-[11px] text-slate-500">
+                Default: {DEFAULT_ADMIN_AUTO_LOGOUT_SETTINGS.inactivityTimeoutMinutes} minutes. Allowed: {MIN_INACTIVITY_TIMEOUT_MINUTES} to {MAX_INACTIVITY_TIMEOUT_MINUTES} minutes.
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <label
+                htmlFor="security-warning-seconds"
+                className="block text-xs font-bold text-[#10243A]"
+              >
+                Warning Before Logout ({MIN_WARNING_SECONDS}–{maxWarningForDraft} seconds)
+              </label>
+
+              <input
+                id="security-warning-seconds"
+                type="number"
+                min={MIN_WARNING_SECONDS}
+                max={MAX_WARNING_SECONDS}
+                step={1}
+                disabled={isSavingSecurity}
+                value={draftWarningInput}
+                onChange={(e) => {
+                  setDraftWarningInput(e.target.value);
+                  if (securitySaveNotice) setSecuritySaveNotice(null);
+                }}
+                className="w-full px-3 py-2 rounded-lg border border-slate-200 text-xs sm:text-sm font-mono tabular-nums"
+              />
+
+              <p className="text-[11px] text-slate-500">
+                Default: {DEFAULT_ADMIN_AUTO_LOGOUT_SETTINGS.warningBeforeLogoutSeconds}s. Must stay between {MIN_WARNING_SECONDS}s and {MAX_WARNING_SECONDS}s, and strictly shorter than the inactivity timeout.
+              </p>
+            </div>
+          </div>
+
+          {!draftValidation.ok && (
+            <div
+              role="alert"
+              className="rounded-xl bg-rose-50 border border-rose-200 px-4 py-2.5 text-xs font-semibold text-rose-700 flex items-start gap-2"
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>{draftValidation.error}</span>
+            </div>
+          )}
+
+          {securitySaveNotice && (
+            <div
+              role={securitySaveNotice.type === 'error' ? 'alert' : 'status'}
+              className={`rounded-xl border px-4 py-3 text-xs font-semibold flex items-start gap-2 ${
+                securitySaveNotice.type === 'success'
+                  ? 'bg-[#059669]/[0.08] border-[#059669]/30 text-[#10243A]'
+                  : 'bg-rose-50 border-rose-200 text-rose-700'
+              }`}
+            >
+              {securitySaveNotice.type === 'success' ? (
+                <CheckCircle2 className="w-4 h-4 text-[#059669] shrink-0 mt-0.5" aria-hidden="true" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" aria-hidden="true" />
+              )}
+              <span>{securitySaveNotice.text}</span>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+            <div className="flex items-center gap-2 text-xs text-slate-600">
+              <ShieldCheck className="w-4 h-4 text-[#059669] shrink-0" aria-hidden="true" />
+              <span>
+                Currently active timeout:{' '}
+                <strong className="text-[#10243A]">
+                  {formatActiveAutoLogoutSummary(securitySettings)}
+                </strong>
+                {hasUnsavedSecurityChanges && ' (unsaved changes in form)'}
+              </span>
+            </div>
+
+            <button
+              type="submit"
+              disabled={isSavingSecurity}
+              className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-[#059669] hover:bg-[#047857] disabled:opacity-60 text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer shadow-xs"
+            >
+              <span>{isSavingSecurity ? 'Saving Settings...' : 'Save Settings'}</span>
+            </button>
+          </div>
+        </form>
+      </section>
+
+      {/* Settings -> Security -> Active Sessions */}
+      <AdminActiveSessionsPanel
+        sessions={activeSessions}
+        recentSecurityEvents={recentSecurityEvents}
+        isLoading={isLoadingSessions}
+        error={sessionsError}
+        revokingSessionId={revokingSessionId}
+        isRevokingAllOthers={isRevokingAllOtherSessions}
+        onRefresh={onRefreshSessions}
+        onRevokeSession={onRevokeSession}
+        onRevokeAllOtherSessions={onRevokeAllOtherSessions}
+      />
+
       <div className="fintech-card p-6 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>

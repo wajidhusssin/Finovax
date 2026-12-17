@@ -9,7 +9,28 @@ import {
 } from './backendValidator.ts';
 import { getArchivedBaselineArticles } from './baselineArchive.ts';
 import { fetchFeedFromSource, validateSafeExternalUrl } from './feedMonitor.ts';
-import { getAdminFirestoreStatus } from './firestoreStore.ts';
+import {
+  getAdminFirestoreStatus,
+  loadSecuritySettingsFromAdminFirestore,
+  saveSecuritySettingsToAdminFirestore,
+} from './firestoreStore.ts';
+import {
+  DEFAULT_ADMIN_AUTO_LOGOUT_SETTINGS,
+  sanitizeAdminAutoLogoutSettings,
+  validateAdminAutoLogoutInput,
+} from '../../src/utils/adminSecuritySettings.ts';
+import {
+  clearAdminSessionCookie,
+  listOwnerAdminSessions,
+  registerOrResumeAdminSession,
+  resolveTrustedClientIp,
+  revokeAllOtherOwnerSessions,
+  revokeSingleAdminSession,
+  setAdminSessionCookie,
+  toPublicAdminSessionView,
+  touchAdminSessionActivity,
+  type AdminSessionRecord,
+} from './sessionManager.ts';
 import {
   computeCategoryCoverageStats,
   DEFAULT_PUBLISH_HOUR_ET,
@@ -69,8 +90,16 @@ export function createAutopilotRouter(): express.Router {
     });
   });
 
-  router.get('/autopilot/overview', (_req, res) => {
+  router.get('/autopilot/overview', async (_req, res) => {
     const store = loadAutopilotStore();
+    const remoteSecurity = await loadSecuritySettingsFromAdminFirestore();
+    if (remoteSecurity) {
+      store.settings.security = remoteSecurity;
+    } else {
+      store.settings.security = sanitizeAdminAutoLogoutSettings(
+        store.settings.security ?? DEFAULT_ADMIN_AUTO_LOGOUT_SETTINGS
+      );
+    }
     const isoWeekKey = getIsoWeekKeyEt();
     const aiPublishedThisWeek = countAiPublishedInIsoWeek(store.drafts, isoWeekKey);
     const allPublishedOwner = getAllPublishedOwnerArticles();
@@ -507,11 +536,279 @@ export function createAutopilotRouter(): express.Router {
     if (typeof body.maxDraftsPerRun === 'number' && Number.isFinite(body.maxDraftsPerRun)) {
       store.settings.maxDraftsPerRun = Math.max(1, Math.min(3, Math.round(body.maxDraftsPerRun)));
     }
+    if (body.security !== undefined) {
+      const validation = validateAdminAutoLogoutInput(body.security);
+      if (!validation.ok || !validation.settings) {
+        res.status(400).json({ ok: false, error: validation.error || 'Invalid security settings.' });
+        return;
+      }
+      store.settings.security = {
+        ...validation.settings,
+        updatedAt: new Date().toISOString(),
+      };
+    }
 
     computeUpdatedScheduleAfterSettingsChange(store);
     saveAutopilotStore(store);
 
     res.json({ ok: true, settings: store.settings });
+  });
+
+  router.get('/autopilot/security-settings', async (_req, res) => {
+    const store = loadAutopilotStore();
+    const remoteSecurity = await loadSecuritySettingsFromAdminFirestore();
+    const securitySettings = sanitizeAdminAutoLogoutSettings(
+      remoteSecurity ?? store.settings.security ?? DEFAULT_ADMIN_AUTO_LOGOUT_SETTINGS
+    );
+    store.settings.security = securitySettings;
+    res.json({
+      ok: true,
+      securitySettings,
+      source: remoteSecurity ? 'firestore-admin' : 'autopilot-store',
+    });
+  });
+
+  router.put('/autopilot/security-settings', async (req, res) => {
+    const validation = validateAdminAutoLogoutInput(req.body);
+    if (!validation.ok || !validation.settings) {
+      res.status(400).json({
+        ok: false,
+        error: validation.error || 'Invalid automatic logout settings.',
+      });
+      return;
+    }
+
+    const stamped = {
+      ...validation.settings,
+      updatedAt: new Date().toISOString(),
+    };
+
+    const store = loadAutopilotStore();
+    store.settings.security = stamped;
+    saveAutopilotStore(store);
+
+    try {
+      await saveSecuritySettingsToAdminFirestore(stamped);
+    } catch {
+      // Non-blocking if Admin Firestore is unconfigured in local/test runtime; server store persisted atomically
+    }
+
+    res.json({
+      ok: true,
+      securitySettings: stamped,
+    });
+  });
+
+  // ------------------------------------------------------------------
+  // Admin Active Sessions Monitor & Remote Session Termination
+  // ------------------------------------------------------------------
+  router.post('/autopilot/sessions/register', async (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const ownerUid = String(res.locals.verifiedOwnerUid || '');
+    const authMode = res.locals.authMode === 'firebase' ? 'firebase' : 'demo-local';
+    const firebaseAuthTime =
+      typeof res.locals.firebaseAuthTime === 'number' ? res.locals.firebaseAuthTime : null;
+
+    const result = await registerOrResumeAdminSession({
+      req,
+      ownerUid,
+      authMode,
+      firebaseAuthTime,
+      rememberMe: Boolean(body.rememberMe),
+    });
+
+    if (!result.ok) {
+      clearAdminSessionCookie(req, res);
+      res.status(result.status).json({
+        ok: false,
+        code: result.code,
+        error: result.error,
+      });
+      return;
+    }
+
+    if (result.sessionToken) {
+      setAdminSessionCookie(req, res, result.sessionToken, result.ttlMs);
+    }
+
+    res.json({
+      ok: true,
+      createdNew: result.createdNew,
+      currentSession: toPublicAdminSessionView(result.session, result.session.sessionId),
+      sessionToken: result.sessionToken,
+    });
+  });
+
+  router.get('/autopilot/sessions', async (_req, res) => {
+    const ownerUid = String(res.locals.verifiedOwnerUid || '');
+    const current = res.locals.adminSession as AdminSessionRecord | undefined;
+    if (!current) {
+      res.status(401).json({
+        ok: false,
+        code: 'SESSION_REQUIRED',
+        error: 'Active admin session is required.',
+      });
+      return;
+    }
+
+    const result = await listOwnerAdminSessions({
+      ownerUid,
+      currentSessionId: current.sessionId,
+    });
+
+    res.json({
+      ok: true,
+      currentSessionId: current.sessionId,
+      sessions: result.sessions,
+      recentSecurityEvents: result.recentSecurityEvents,
+    });
+  });
+
+  // Read-only status poll: validates active status without mutating lastActivityAt
+  router.get('/autopilot/sessions/current', (_req, res) => {
+    const current = res.locals.adminSession as AdminSessionRecord | undefined;
+    if (!current) {
+      res.status(401).json({
+        ok: false,
+        code: 'SESSION_REQUIRED',
+        error: 'Active admin session is required.',
+      });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      session: toPublicAdminSessionView(current, current.sessionId),
+    });
+  });
+
+  // Explicit interactive activity heartbeat (never called during idle polling)
+  router.post('/autopilot/sessions/activity', (req, res) => {
+    const current = res.locals.adminSession as AdminSessionRecord | undefined;
+    if (!current) {
+      res.status(401).json({
+        ok: false,
+        code: 'SESSION_REQUIRED',
+        error: 'Active admin session is required.',
+      });
+      return;
+    }
+
+    const updated = touchAdminSessionActivity({
+      sessionId: current.sessionId,
+      observedIp: resolveTrustedClientIp(req),
+    });
+
+    if (!updated) {
+      res.status(401).json({
+        ok: false,
+        code: 'SESSION_REVOKED',
+        error: 'This admin session is no longer active.',
+      });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      session: toPublicAdminSessionView(updated, updated.sessionId),
+    });
+  });
+
+  router.post('/autopilot/sessions/revoke-others', async (req, res) => {
+    const ownerUid = String(res.locals.verifiedOwnerUid || '');
+    const current = res.locals.adminSession as AdminSessionRecord | undefined;
+    if (!current) {
+      res.status(401).json({
+        ok: false,
+        code: 'SESSION_REQUIRED',
+        error: 'Active admin session is required.',
+      });
+      return;
+    }
+
+    const { revokedCount } = revokeAllOtherOwnerSessions({
+      ownerUid,
+      currentSessionId: current.sessionId,
+      actorIp: resolveTrustedClientIp(req),
+    });
+
+    const listRes = await listOwnerAdminSessions({
+      ownerUid,
+      currentSessionId: current.sessionId,
+    });
+
+    res.json({
+      ok: true,
+      revokedCount,
+      currentSessionId: current.sessionId,
+      sessions: listRes.sessions,
+      recentSecurityEvents: listRes.recentSecurityEvents,
+    });
+  });
+
+  router.post('/autopilot/sessions/:id/revoke', async (req, res) => {
+    const ownerUid = String(res.locals.verifiedOwnerUid || '');
+    const current = res.locals.adminSession as AdminSessionRecord | undefined;
+    if (!current) {
+      res.status(401).json({
+        ok: false,
+        code: 'SESSION_REQUIRED',
+        error: 'Active admin session is required.',
+      });
+      return;
+    }
+
+    const outcome = revokeSingleAdminSession({
+      ownerUid,
+      targetSessionId: req.params.id,
+      actorSessionId: current.sessionId,
+      actorIp: resolveTrustedClientIp(req),
+      reason: 'manual-remote',
+      allowSelf: false,
+    });
+
+    if (!outcome.ok) {
+      res.status(outcome.status).json({
+        ok: false,
+        error: outcome.error,
+      });
+      return;
+    }
+
+    const listRes = await listOwnerAdminSessions({
+      ownerUid,
+      currentSessionId: current.sessionId,
+    });
+
+    res.json({
+      ok: true,
+      revokedSession: toPublicAdminSessionView(outcome.revokedSession, current.sessionId),
+      currentSessionId: current.sessionId,
+      sessions: listRes.sessions,
+      recentSecurityEvents: listRes.recentSecurityEvents,
+    });
+  });
+
+  router.post('/autopilot/sessions/logout', (req, res) => {
+    const ownerUid = String(res.locals.verifiedOwnerUid || '');
+    const current = res.locals.adminSession as AdminSessionRecord | undefined;
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const reason =
+      body.reason === 'inactivity-timeout' ? 'inactivity-timeout' : 'manual-logout';
+
+    if (current) {
+      revokeSingleAdminSession({
+        ownerUid,
+        targetSessionId: current.sessionId,
+        actorSessionId: current.sessionId,
+        actorIp: resolveTrustedClientIp(req),
+        reason,
+        allowSelf: true,
+      });
+    }
+
+    clearAdminSessionCookie(req, res);
+    res.json({ ok: true });
   });
 
   return router;

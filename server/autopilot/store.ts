@@ -7,6 +7,10 @@ import {
   isArticleWithinDisplayWindow,
   MAX_PUBLIC_ARTICLE_AGE_DAYS,
 } from './freshness.ts';
+import {
+  DEFAULT_ADMIN_AUTO_LOGOUT_SETTINGS,
+  sanitizeAdminAutoLogoutSettings,
+} from '../../src/utils/adminSecuritySettings.ts';
 import type {
   AutopilotArticleDraft,
   AutopilotExecutionLog,
@@ -204,6 +208,7 @@ export const DEFAULT_AUTOPILOT_SETTINGS: AutopilotSettings = {
   lastRunStatus: 'idle',
   lastRunMessage:
     'Content Center ready. Mon/Wed/Fri 9:00 AM ET schedule, 85/100 quality gate, 10-day public window.',
+  security: { ...DEFAULT_ADMIN_AUTO_LOGOUT_SETTINGS },
 };
 
 function buildInitialStore(): AutopilotStoreState {
@@ -221,6 +226,8 @@ function buildInitialStore(): AutopilotStoreState {
     weeklyQuotas: {},
     schedulerLocks: {},
     pausedOfferIds: [],
+    adminSessions: [],
+    adminSecurityEvents: [],
   };
 }
 
@@ -248,6 +255,7 @@ export function loadAutopilotStore(): AutopilotStoreState {
           weeklyAiLimit: Math.min(3, Math.max(1, Number(parsed.settings?.weeklyAiLimit ?? 3))),
           publicDisplayDays: MAX_PUBLIC_ARTICLE_AGE_DAYS,
           hideBaselineArticles: true,
+          security: sanitizeAdminAutoLogoutSettings(parsed.settings?.security),
         },
         logs: Array.isArray(parsed.logs) ? parsed.logs : [],
         knownExternalArticles:
@@ -258,6 +266,8 @@ export function loadAutopilotStore(): AutopilotStoreState {
         schedulerLocks:
           parsed.schedulerLocks && typeof parsed.schedulerLocks === 'object' ? parsed.schedulerLocks : {},
         pausedOfferIds: Array.isArray(parsed.pausedOfferIds) ? parsed.pausedOfferIds : [],
+        adminSessions: Array.isArray(parsed.adminSessions) ? parsed.adminSessions : [],
+        adminSecurityEvents: Array.isArray(parsed.adminSecurityEvents) ? parsed.adminSecurityEvents : [],
       };
       return memoryStore;
     }

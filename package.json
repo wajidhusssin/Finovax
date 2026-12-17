@@ -19,7 +19,8 @@
     "test:ai-generation": "tsx scripts/test-ai-generation-workflow.ts",
     "test:ai-improvement": "tsx scripts/test-ai-generation-improvement.ts",
     "test:marquee": "tsx scripts/test-marquee-functional.ts",
-    "test:relevance": "tsx scripts/test-topic-relevance.ts"
+    "test:relevance": "tsx scripts/test-topic-relevance.ts",
+    "test:auto-logout": "tsx scripts/test-admin-auto-logout.ts"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",

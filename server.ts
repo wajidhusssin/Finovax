@@ -6,6 +6,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { createAutopilotRouter } from './server/autopilot/routes.ts';
 import { startAutopilotScheduler } from './server/autopilot/scheduler.ts';
+import { resolveExpressTrustProxySetting } from './server/autopilot/sessionManager.ts';
 import {
   getPublishedAutopilotArticleBySlug,
   getPublishedAutopilotArticles,
@@ -288,7 +289,7 @@ function isRateLimited(clientKey: string): boolean {
 
 async function startServer() {
   const app = express();
-  app.set('trust proxy', 1);
+  app.set('trust proxy', resolveExpressTrustProxySetting());
   app.use(express.json({ limit: '256kb' }));
 
   // Production Health Check Endpoints

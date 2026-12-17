@@ -30,6 +30,7 @@ import { OwnerDashboardPage } from './pages/OwnerDashboardPage';
 import { OwnerLoginPage } from './pages/OwnerLoginPage';
 import {
   EmailVerificationPendingState,
+  isProductionEnvironment,
   signOutOwnerSession,
   subscribeToOwnerAuth,
 } from './services/authService';
@@ -63,6 +64,7 @@ export default function App() {
   );
   const [ownerSession, setOwnerSession] = useState<DemoOwnerSession | null>(null);
   const [authRejectionError, setAuthRejectionError] = useState<string | null>(null);
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   const [verificationPending, setVerificationPending] =
     useState<EmailVerificationPendingState | null>(null);
   const [activeGuide, setActiveGuide] = useState<FinancialGuide | null>(null);
@@ -230,13 +232,51 @@ export default function App() {
       return (
         <OwnerLoginPage
           externalError={authRejectionError}
+          externalNotice={sessionNotice}
           externalVerificationPending={verificationPending}
           onClearExternalState={() => {
             setAuthRejectionError(null);
+            setSessionNotice(null);
             setVerificationPending(null);
           }}
           onAuthenticated={(session) => {
+            if (
+              (getFirebaseConfigStatus().configured || isProductionEnvironment()) &&
+              session.authMode !== 'firebase'
+            ) {
+              return;
+            }
             setAuthRejectionError(null);
+            setSessionNotice(null);
+            setVerificationPending(null);
+            setOwnerSession(session);
+          }}
+          onBackToSite={() => navigate('home')}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+        />
+      );
+    }
+
+    const firebaseConfigured = getFirebaseConfigStatus().configured;
+    const isProductionRuntime = isProductionEnvironment();
+    if ((firebaseConfigured || isProductionRuntime) && ownerSession.authMode !== 'firebase') {
+      return (
+        <OwnerLoginPage
+          externalError="Demo Mode sessions are disabled in production and when Firebase Authentication is active."
+          externalNotice={sessionNotice}
+          externalVerificationPending={verificationPending}
+          onClearExternalState={() => {
+            setAuthRejectionError(null);
+            setSessionNotice(null);
+            setVerificationPending(null);
+          }}
+          onAuthenticated={(session) => {
+            if (session.authMode !== 'firebase') {
+              return;
+            }
+            setAuthRejectionError(null);
+            setSessionNotice(null);
             setVerificationPending(null);
             setOwnerSession(session);
           }}
@@ -250,9 +290,16 @@ export default function App() {
     return (
       <OwnerDashboardPage
         session={ownerSession}
-        onSignOut={() => {
+        onSignOut={(reason) => {
           void signOutOwnerSession();
           setOwnerSession(null);
+          setAuthRejectionError(null);
+          setVerificationPending(null);
+          setSessionNotice(
+            reason === 'inactivity'
+              ? 'You were automatically signed out due to inactivity. Sign in again to resume managing FinovaX.'
+              : null
+          );
         }}
         onNavigatePublic={(page) => navigate(page)}
         theme={theme}

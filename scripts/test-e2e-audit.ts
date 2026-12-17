@@ -391,18 +391,84 @@ async function runE2EAudit() {
     assert.match(autopilotSrc, /editError && \(/);
     assert.match(autopilotSrc, /aria-labelledby="edit-draft-modal-title"/);
     assert.match(autopilotSrc, /aria-label="Close edit draft modal"/);
-    assert.equal(
-      (headerSrc.match(/href=\{getPathForPage\('admin'\)\}/g) || []).length >= 2,
-      true,
-      'Header.tsx must provide both desktop and mobile Admin Login links to /admin'
+
+    // Split Header.tsx into top header bar, mobile drawer, and desktop slide-out sidebar sections
+    const mobileMarker = '{/* Mobile Navigation Drawer */}';
+    const headerEndMarker = '</header>';
+    const mobileIdx = headerSrc.indexOf(mobileMarker);
+    const headerEndIdx = headerSrc.indexOf(headerEndMarker);
+    assert.ok(mobileIdx > 0 && headerEndIdx > mobileIdx, 'Header.tsx must preserve mobile drawer and </header> boundaries');
+
+    const topHeaderBarSrc = headerSrc.slice(0, mobileIdx);
+    const mobileDrawerSrc = headerSrc.slice(mobileIdx, headerEndIdx);
+    const desktopSidebarSrc = headerSrc.slice(headerEndIdx + headerEndMarker.length);
+
+    // Main top header bar must remain free of Admin Login links, while including desktop menu toggle
+    assert.doesNotMatch(topHeaderBarSrc, /Admin Login/i, 'Top desktop header bar must not display Admin Login');
+    assert.doesNotMatch(topHeaderBarSrc, /getPathForPage\(['"](admin|owner)['"]\)/, 'Top header bar must not link directly to /admin or /owner');
+    assert.match(topHeaderBarSrc, /aria-controls="desktop-quick-sidebar"/);
+    assert.match(topHeaderBarSrc, /aria-expanded=\{desktopSidebarOpen\}/);
+    assert.match(topHeaderBarSrc, /Financial Guides/);
+    assert.match(topHeaderBarSrc, /About Us/);
+    assert.match(topHeaderBarSrc, /Editorial Policy/);
+    assert.match(topHeaderBarSrc, /Contact/);
+    assert.match(topHeaderBarSrc, /Compare Products/);
+
+    // Sidebar interaction & keyboard accessibility hooks
+    assert.match(headerSrc, /event\.key === 'Escape'[\s\S]*?setDesktopSidebarOpen\(false\)/);
+    assert.match(headerSrc, /desktopSidebarRef\.current &&[\s\S]*?!desktopSidebarRef\.current\.contains\(target\)[\s\S]*?setDesktopSidebarOpen\(false\)/);
+    assert.match(headerSrc, /const handleLinkClick = \(page: PageSlug\) =>[\s\S]*?setDesktopSidebarOpen\(false\);[\s\S]*?onNavigate\(page\)/);
+
+    // Desktop right slide-out sidebar (outside </header> so backdrop-blur doesn't clip fixed overlay)
+    assert.match(desktopSidebarSrc, /id="desktop-quick-sidebar"/);
+    assert.match(desktopSidebarSrc, /role="dialog"/);
+    assert.match(desktopSidebarSrc, /aria-modal="true"/);
+    assert.match(desktopSidebarSrc, /fixed right-0 top-0 bottom-0/);
+    assert.match(desktopSidebarSrc, /aria-label="Close quick menu"/);
+    assert.match(desktopSidebarSrc, /onClick=\{\(\) => setDesktopSidebarOpen\(false\)\}/);
+    assert.match(desktopSidebarSrc, /<Lock\b/);
+    assert.match(desktopSidebarSrc, /getPathForPage\('admin'\)/);
+    assert.match(desktopSidebarSrc, /Admin Login/);
+
+    // Mobile drawer places Admin Login near the bottom after primary links and Compare CTA
+    const mobileCompareIdx = mobileDrawerSrc.indexOf('Compare Financial Products');
+    const mobileAdminIdx = mobileDrawerSrc.indexOf("getPathForPage('admin')");
+    assert.ok(mobileCompareIdx > 0 && mobileAdminIdx > mobileCompareIdx, 'Mobile drawer must place Admin Login near bottom after Compare CTA');
+    assert.match(mobileDrawerSrc, /<Lock\b/);
+    assert.match(mobileDrawerSrc, /Admin Login/);
+
+    // Exactly two discreet Admin Login entries total (mobile drawer + desktop slide-out sidebar)
+    const adminMatches = headerSrc.match(/Admin Login/g) || [];
+    assert.equal(adminMatches.length, 2, 'Header.tsx must contain exactly 2 Admin Login entries (desktop sidebar + mobile drawer)');
+
+    // Render Header in default closed state via React SSR to confirm public header hides Admin Login until opened
+    const React = await import('react');
+    const { renderToStaticMarkup } = await import('react-dom/server');
+    const { Header } = await import('../src/components/Header.tsx');
+    const renderedHeader = renderToStaticMarkup(
+      React.createElement(Header, {
+        currentPage: 'home',
+        onNavigate: () => {},
+        onCompareClick: () => {},
+        theme: 'dark',
+        onToggleTheme: () => {},
+        searchQuery: '',
+        searchResults: [],
+        onSearchQueryChange: () => {},
+        onSearchSubmit: () => {},
+        onSelectSearchResult: () => {},
+        onClearSearch: () => {},
+        verifiedOffers: [],
+      })
     );
-    assert.equal(
-      (headerSrc.match(/<span>Admin Login<\/span>/g) || []).length >= 2,
-      true,
-      'Header.tsx must display Admin Login in desktop header and mobile drawer'
-    );
+    assert.doesNotMatch(renderedHeader, /Admin Login/i, 'Closed public Header render must not expose Admin Login in main bar');
+    assert.doesNotMatch(renderedHeader, /href="\/(admin|owner)"/i, 'Closed public Header render must not render /admin href in main bar');
+    assert.match(renderedHeader, /aria-controls="desktop-quick-sidebar"/);
+    assert.match(renderedHeader, /Financial Guides/);
+    assert.match(renderedHeader, /Compare Products/);
+
     assert.match(appSrc, /if\s*\(isAdminPage\(currentPage\)\)\s*\{\s*if\s*\(!ownerSession\)\s*\{\s*return\s*\(\s*<OwnerLoginPage/);
-    pass('Light-theme contrast tokens, modal ARIA hooks, desktop/mobile Admin Login nav, and /admin auth gate verified');
+    pass('Light-theme contrast tokens, modal ARIA hooks, discreet Admin Login sidebar/drawer, closed SSR render & /admin auth gate verified');
 
     // 6. Verify Production Files Untouched
     const prodStoreAfter = snapshotFile(PROD_STORE_PATH);

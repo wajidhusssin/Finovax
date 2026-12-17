@@ -1,3 +1,9 @@
+import type { AdminAutoLogoutSettings } from '../../src/utils/adminSecuritySettings.ts';
+import type { AdminSecurityEvent } from '../../src/utils/adminSessions.ts';
+import type { AdminSessionRecord } from './sessionManager.ts';
+
+export type { AdminAutoLogoutSettings, AdminSecurityEvent, AdminSessionRecord };
+
 export type FinancialCategoryLabel =
   | 'Personal Loans'
   | 'Credit Cards'
@@ -275,6 +281,7 @@ export interface AutopilotSettings {
   nextRunAt: string | null;
   lastRunStatus: 'idle' | 'running' | 'success' | 'partial' | 'failed';
   lastRunMessage: string | null;
+  security?: AdminAutoLogoutSettings;
 }
 
 export interface AutopilotExecutionLog {
@@ -306,6 +313,8 @@ export interface AutopilotStoreState {
   weeklyQuotas?: Record<string, WeeklyQuotaRecord>;
   schedulerLocks?: Record<string, SchedulerLockRecord>;
   pausedOfferIds?: string[];
+  adminSessions?: AdminSessionRecord[];
+  adminSecurityEvents?: AdminSecurityEvent[];
 }
 
 export const CATEGORY_LABEL_TO_SLUG: Record<FinancialCategoryLabel, FinancialCategorySlug> = {

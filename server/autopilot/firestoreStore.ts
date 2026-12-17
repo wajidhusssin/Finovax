@@ -18,6 +18,11 @@ import {
   validateContentArticleForWrite,
 } from './backendValidator.ts';
 import { computeExpiresAtIso, getIsoWeekKeyEt } from './freshness.ts';
+import {
+  DEFAULT_ADMIN_AUTO_LOGOUT_SETTINGS,
+  sanitizeAdminAutoLogoutSettings,
+  type AdminAutoLogoutSettings,
+} from '../../src/utils/adminSecuritySettings.ts';
 import type {
   AutopilotArticleDraft,
   AutopilotExecutionLog,
@@ -42,6 +47,8 @@ export const FIRESTORE_AI_COLLECTIONS = {
   aiActivityLogs: 'aiActivityLogs',
   aiSchedulerLocks: 'aiSchedulerLocks',
   aiWeeklyQuotas: 'aiWeeklyQuotas',
+  adminSessions: 'adminSessions',
+  adminSecurityEvents: 'adminSecurityEvents',
 } as const;
 
 let cachedAdminDb: Firestore | null = null;
@@ -544,6 +551,7 @@ export async function hydrateMissingRecordsNonDestructively(
     nextRunAt: state.settings.nextRunAt,
     lastRunStatus: state.settings.lastRunStatus,
     lastRunMessage: state.settings.lastRunMessage || 'Ready.',
+    security: sanitizeAdminAutoLogoutSettings(state.settings.security ?? DEFAULT_ADMIN_AUTO_LOGOUT_SETTINGS),
     updatedAt: FieldValue.serverTimestamp(),
   });
   if (settingsCreated) createdSettings = 1;
@@ -575,7 +583,92 @@ export async function hydrateMissingRecordsNonDestructively(
   return { createdSources, createdSettings, createdArticles, skippedExisting };
 }
 
+export async function loadSecuritySettingsFromAdminFirestore(): Promise<AdminAutoLogoutSettings | null> {
+  const db = getAdminFirestore();
+  if (!db) return null;
+  try {
+    const snap = await db.collection(FIRESTORE_AI_COLLECTIONS.aiContentSettings).doc('autopilot-config').get();
+    if (!snap.exists) return null;
+    const data = snap.data() as { security?: unknown } | undefined;
+    if (!data?.security) return null;
+    return sanitizeAdminAutoLogoutSettings(data.security);
+  } catch {
+    return null;
+  }
+}
+
+export async function saveSecuritySettingsToAdminFirestore(
+  security: AdminAutoLogoutSettings
+): Promise<boolean> {
+  const db = getAdminFirestore();
+  if (!db) return false;
+  const ref = db.collection(FIRESTORE_AI_COLLECTIONS.aiContentSettings).doc('autopilot-config');
+  await ref.set(
+    {
+      ownerId: AUTHORIZED_OWNER_UID,
+      security: sanitizeAdminAutoLogoutSettings(security),
+      updatedAt: FieldValue.serverTimestamp(),
+    },
+    { merge: true }
+  );
+  return true;
+}
+
+export async function loadAdminSessionsFromAdminFirestore(): Promise<
+  import('./sessionManager.ts').AdminSessionRecord[] | null
+> {
+  const db = getAdminFirestore();
+  if (!db) return null;
+  try {
+    const snap = await db
+      .collection(FIRESTORE_AI_COLLECTIONS.adminSessions)
+      .where('ownerUid', '==', AUTHORIZED_OWNER_UID)
+      .limit(60)
+      .get();
+    return snap.docs.map((d) => d.data() as import('./sessionManager.ts').AdminSessionRecord);
+  } catch {
+    return null;
+  }
+}
+
+export async function saveAdminSessionToAdminFirestore(
+  session: import('./sessionManager.ts').AdminSessionRecord
+): Promise<boolean> {
+  const db = getAdminFirestore();
+  if (!db) return false;
+  await db
+    .collection(FIRESTORE_AI_COLLECTIONS.adminSessions)
+    .doc(session.sessionId)
+    .set(
+      {
+        ...session,
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true }
+    );
+  return true;
+}
+
+export async function saveAdminSecurityEventToAdminFirestore(
+  event: import('../../src/utils/adminSessions.ts').AdminSecurityEvent
+): Promise<boolean> {
+  const db = getAdminFirestore();
+  if (!db) return false;
+  await db
+    .collection(FIRESTORE_AI_COLLECTIONS.adminSecurityEvents)
+    .doc(event.id)
+    .set(
+      {
+        ownerId: AUTHORIZED_OWNER_UID,
+        ...event,
+      },
+      { merge: true }
+    );
+  return true;
+}
+
 export type {
+  AdminAutoLogoutSettings,
   AutopilotSource,
   AutopilotSettings,
   AutopilotExecutionLog,

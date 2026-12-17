@@ -81,13 +81,23 @@ import {
   AutopilotOverviewResponse,
   fetchArchivedBaselineArticles,
   fetchAutopilotOverview,
+  fetchAdminSessions,
+  logoutCurrentAdminSession,
+  pollCurrentAdminSessionStatus,
+  revokeAdminSessionById,
+  revokeAllOtherAdminSessions,
+  subscribeToRemoteSessionTermination,
   fetchPublicPublishedAutopilotArticles,
   runAutopilotCycleRequest,
   syncOfferStatesWithAutopilot,
+  updateAdminSecuritySettings,
   updateAutopilotSettings,
+  type PublicAdminSessionView,
+  type AdminSecurityEvent,
 } from '../services/autopilotService';
 import { AutopilotSubTab } from '../utils/dashboardAutopilotAlerts';
 import { DashboardOverview } from '../components/dashboard/DashboardOverview';
+import { InactivityWarningModal } from '../components/dashboard/InactivityWarningModal';
 import { ManageOffersSection } from '../components/dashboard/ManageOffersSection';
 import {
   AutomationCenterSection,
@@ -96,11 +106,18 @@ import {
   LinkTrackingSection,
   OwnerSettingsSection,
 } from '../components/dashboard/TrackingAndSystemSections';
+import { AdminLogoutReason, useAdminInactivityLogout } from '../hooks/useAdminInactivityLogout';
+import {
+  AdminAutoLogoutSettings,
+  DEFAULT_ADMIN_AUTO_LOGOUT_SETTINGS,
+  sanitizeAdminAutoLogoutSettings,
+  validateAdminAutoLogoutInput,
+} from '../utils/adminSecuritySettings';
 import { ThemeMode } from '../utils/theme';
 
 interface OwnerDashboardPageProps {
   session: DemoOwnerSession;
-  onSignOut: () => void;
+  onSignOut: (reason?: AdminLogoutReason) => void;
   onNavigatePublic: (page: PageSlug) => void;
   theme: ThemeMode;
   onToggleTheme: () => void;
@@ -204,12 +221,187 @@ export function OwnerDashboardPage({
   const [isRunningAutopilotCycle, setIsRunningAutopilotCycle] = useState(false);
   const [autopilotSettingsSaving, setAutopilotSettingsSaving] = useState(false);
   const [requestedAutopilotTab, setRequestedAutopilotTab] = useState<AutopilotSubTab | null>(null);
+  const [securitySettings, setSecuritySettings] = useState<AdminAutoLogoutSettings>(
+    () => ({ ...DEFAULT_ADMIN_AUTO_LOGOUT_SETTINGS })
+  );
+  const [isLoadingSecuritySettings, setIsLoadingSecuritySettings] = useState(true);
+  const [securitySettingsError, setSecuritySettingsError] = useState<string | null>(null);
+
+  const [activeSessions, setActiveSessions] = useState<PublicAdminSessionView[]>([]);
+  const [recentSecurityEvents, setRecentSecurityEvents] = useState<AdminSecurityEvent[]>([]);
+  const [isLoadingSessions, setIsLoadingSessions] = useState(true);
+  const [sessionsError, setSessionsError] = useState<string | null>(null);
+  const [revokingSessionId, setRevokingSessionId] = useState<string | null>(null);
+  const [isRevokingAllOtherSessions, setIsRevokingAllOtherSessions] = useState(false);
+
+  const handleAutoTimeoutSignOut = useCallback(() => {
+    onSignOut('inactivity');
+  }, [onSignOut]);
+
+  const handleRemoteSessionLogout = useCallback(
+    (reason: AdminLogoutReason) => {
+      onSignOut(reason);
+    },
+    [onSignOut]
+  );
+
+  const handleRemoteSecuritySettingsUpdate = useCallback(
+    (next: AdminAutoLogoutSettings) => {
+      setSecuritySettings(sanitizeAdminAutoLogoutSettings(next));
+    },
+    []
+  );
+
+  const {
+    warningVisible,
+    secondsRemaining,
+    stayLoggedIn,
+    broadcastManualLogout,
+    broadcastSettingsUpdated,
+  } = useAdminInactivityLogout({
+    authenticated: true,
+    settings: securitySettings,
+    onAutoLogout: handleAutoTimeoutSignOut,
+    onRemoteLogout: handleRemoteSessionLogout,
+    onRemoteSettingsUpdate: handleRemoteSecuritySettingsUpdate,
+  });
+
+  const loadSessionsData = useCallback(async () => {
+    setSessionsError(null);
+    try {
+      const res = await fetchAdminSessions();
+      if (res.ok) {
+        setActiveSessions(res.sessions || []);
+        setRecentSecurityEvents(res.recentSecurityEvents || []);
+      }
+    } catch (err) {
+      setSessionsError(
+        err instanceof Error ? err.message : 'Unable to load active admin sessions.'
+      );
+    } finally {
+      setIsLoadingSessions(false);
+    }
+  }, []);
+
+  const handleRevokeSingleSession = useCallback(
+    async (sessionId: string): Promise<{ ok: boolean; error?: string }> => {
+      setRevokingSessionId(sessionId);
+      setSessionsError(null);
+      try {
+        const res = await revokeAdminSessionById(sessionId);
+        if (res.ok) {
+          setActiveSessions(res.sessions || []);
+          setRecentSecurityEvents(res.recentSecurityEvents || []);
+          return { ok: true };
+        }
+        return { ok: false, error: 'Failed to close session.' };
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Unable to close session.';
+        setSessionsError(message);
+        return { ok: false, error: message };
+      } finally {
+        setRevokingSessionId(null);
+      }
+    },
+    []
+  );
+
+  const handleRevokeAllOthers = useCallback(async (): Promise<{
+    ok: boolean;
+    revokedCount?: number;
+    error?: string;
+  }> => {
+    setIsRevokingAllOtherSessions(true);
+    setSessionsError(null);
+    try {
+      const res = await revokeAllOtherAdminSessions();
+      if (res.ok) {
+        setActiveSessions(res.sessions || []);
+        setRecentSecurityEvents(res.recentSecurityEvents || []);
+        return { ok: true, revokedCount: res.revokedCount };
+      }
+      return { ok: false, error: 'Failed to sign out other sessions.' };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to sign out other sessions.';
+      setSessionsError(message);
+      return { ok: false, error: message };
+    } finally {
+      setIsRevokingAllOtherSessions(false);
+    }
+  }, []);
+
+  // Register session on dashboard mount & subscribe to remote termination listener
+  useEffect(() => {
+    let cancelled = false;
+    void loadSessionsData();
+
+    const unsubscribeRemote = subscribeToRemoteSessionTermination((code) => {
+      if (cancelled) return;
+      onSignOut(code === 'SESSION_REVOKED' ? 'remote-revoked' : 'session-expired');
+    });
+
+    // Periodic heartbeat poll every 45s to validate session status and refresh lists
+    const intervalId = window.setInterval(() => {
+      if (cancelled) return;
+      void pollCurrentAdminSessionStatus()
+        .then((current) => {
+          if (!current || current.status !== 'active') {
+            onSignOut('remote-revoked');
+          } else {
+            void loadSessionsData();
+          }
+        })
+        .catch(() => {});
+    }, 45_000);
+
+    return () => {
+      cancelled = true;
+      unsubscribeRemote();
+      window.clearInterval(intervalId);
+    };
+  }, [loadSessionsData, onSignOut]);
+
+  const handleManualSignOut = useCallback(() => {
+    broadcastManualLogout();
+    void logoutCurrentAdminSession('manual-logout');
+    onSignOut('manual');
+  }, [broadcastManualLogout, onSignOut]);
+
+  const handleSaveSecuritySettings = useCallback(
+    async (
+      next: AdminAutoLogoutSettings
+    ): Promise<{ ok: boolean; settings?: AdminAutoLogoutSettings; error?: string }> => {
+      const validation = validateAdminAutoLogoutInput(next);
+      if (!validation.ok || !validation.settings) {
+        return { ok: false, error: validation.error || 'Invalid security settings.' };
+      }
+
+      setSecuritySettingsError(null);
+      try {
+        const res = await updateAdminSecuritySettings(validation.settings);
+        const applied = sanitizeAdminAutoLogoutSettings(res.securitySettings);
+        setSecuritySettings(applied);
+        broadcastSettingsUpdated(applied);
+        return { ok: true, settings: applied };
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : 'Unable to save security settings.';
+        setSecuritySettingsError(message);
+        return { ok: false, error: message };
+      }
+    },
+    [broadcastSettingsUpdated]
+  );
 
   const refreshAutopilotOverview = useCallback(async () => {
     setAutopilotError(null);
     try {
       const data = await fetchAutopilotOverview();
       setAutopilotOverview(data);
+      if (data.settings?.security) {
+        setSecuritySettings(sanitizeAdminAutoLogoutSettings(data.settings.security));
+        setSecuritySettingsError(null);
+      }
       if (typeof data.metrics?.freshPublicCount === 'number') {
         setFreshPublicArticleCount(data.metrics.freshPublicCount);
       }
@@ -217,8 +409,12 @@ export function OwnerDashboardPage({
       setAutopilotError(
         err instanceof Error ? err.message : 'Unable to load AI Article Autopilot overview.'
       );
+      setSecuritySettingsError(
+        'Could not fetch persisted security settings from the server.'
+      );
     } finally {
       setIsLoadingAutopilot(false);
+      setIsLoadingSecuritySettings(false);
     }
   }, []);
 
@@ -1268,7 +1464,7 @@ export function OwnerDashboardPage({
 
         <button
           type="button"
-          onClick={onSignOut}
+          onClick={handleManualSignOut}
           className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-[#151F30] hover:bg-[#1C293B] border border-[#263449] text-white text-xs font-semibold transition-colors cursor-pointer"
         >
           <LogOut className="w-3.5 h-3.5 text-[#10B981]" aria-hidden="true" />
@@ -1361,7 +1557,7 @@ export function OwnerDashboardPage({
 
             <button
               type="button"
-              onClick={onSignOut}
+              onClick={handleManualSignOut}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#10B981] hover:bg-[#059669] text-white text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer shadow-xs"
             >
               <LogOut className="w-3.5 h-3.5 text-white" aria-hidden="true" />
@@ -1540,11 +1736,32 @@ export function OwnerDashboardPage({
               session={session}
               offers={offers}
               dbStatus={dbStatus}
+              securitySettings={securitySettings}
+              isLoadingSecuritySettings={isLoadingSecuritySettings}
+              securitySettingsError={securitySettingsError}
+              onSaveSecuritySettings={handleSaveSecuritySettings}
+              activeSessions={activeSessions}
+              recentSecurityEvents={recentSecurityEvents}
+              isLoadingSessions={isLoadingSessions}
+              sessionsError={sessionsError}
+              revokingSessionId={revokingSessionId}
+              isRevokingAllOtherSessions={isRevokingAllOtherSessions}
+              onRefreshSessions={loadSessionsData}
+              onRevokeSession={handleRevokeSingleSession}
+              onRevokeAllOtherSessions={handleRevokeAllOthers}
               onResetAllData={handleResetAll}
             />
           )}
         </main>
       </div>
+
+      <InactivityWarningModal
+        open={warningVisible}
+        secondsRemaining={secondsRemaining}
+        totalWarningSeconds={securitySettings.warningBeforeLogoutSeconds}
+        onStayLoggedIn={stayLoggedIn}
+        onSignOutNow={handleManualSignOut}
+      />
     </div>
   );
 }

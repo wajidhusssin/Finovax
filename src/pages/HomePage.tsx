@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import {
   ArrowRight,
   BookOpen,
@@ -40,13 +40,21 @@ export function HomePage({
   const [activeCompareSlug, setActiveCompareSlug] =
     useState<ProductCategorySlug>('credit-cards');
 
-  const activeCategory = getCategoryBySlug(activeCompareSlug) || PRODUCT_CATEGORIES[0];
-  const activeOffers = verifiedOffers.filter(
-    (offer) => offer.categorySlug === activeCompareSlug
+  const activeCategory = useMemo(
+    () => getCategoryBySlug(activeCompareSlug) || PRODUCT_CATEGORIES[0],
+    [activeCompareSlug]
   );
-  const freshLatestArticles = extraArticles
-    .filter((article) => isArticleFreshForPublicDisplay(article.publishedAt))
-    .slice(0, 3);
+  const activeOffers = useMemo(
+    () => verifiedOffers.filter((offer) => offer.categorySlug === activeCompareSlug),
+    [verifiedOffers, activeCompareSlug]
+  );
+  const freshLatestArticles = useMemo(
+    () =>
+      extraArticles
+        .filter((article) => isArticleFreshForPublicDisplay(article.publishedAt))
+        .slice(0, 3),
+    [extraArticles]
+  );
 
   const scrollToSection = (id: string) => {
     const el = document.getElementById(id);
@@ -121,6 +129,7 @@ export function HomePage({
                   alt="Modern U.S. financial planning workspace overlooking a skyline"
                   width={1200}
                   height={900}
+                  loading="eager"
                   fetchPriority="high"
                   referrerPolicy="no-referrer"
                   decoding="async"

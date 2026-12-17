@@ -120,7 +120,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [currentPage]);
+  }, []);
 
   useEffect(() => {
     const slug = getArticleSlugFromPage(currentPage);

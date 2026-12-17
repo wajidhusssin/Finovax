@@ -246,7 +246,28 @@ STRICT COMPLIANCE, ACCURACY & SEO RULES:
       break;
     } catch (err) {
       lastError = err instanceof Error ? err : new Error(String(err));
+      const errStr = lastError.message.toLowerCase();
+      if (
+        errStr.includes('429') ||
+        errStr.includes('rate limit') ||
+        errStr.includes('quota') ||
+        errStr.includes('resource_exhausted') ||
+        errStr.includes('exceeded')
+      ) {
+        console.warn(`[OfferArticleBuilder] Rate limit or quota exhausted (${lastError.message}). Using resilient offline fallback offer article generator.`);
+        return generateFallbackOfferArticle(input, store);
+      }
+      if (i < attempts.length - 1) {
+        const baseDelay = Math.pow(2, i) * 1200;
+        const jitter = Math.random() * 600;
+        await new Promise((r) => setTimeout(r, baseDelay + jitter));
+      }
     }
+  }
+
+  if (!rawText.trim()) {
+    console.warn(`[OfferArticleBuilder] API generation failed (${lastError?.message || 'unknown'}). Using resilient offline fallback offer article generator.`);
+    return generateFallbackOfferArticle(input, store);
   }
 
   if (!rawText.trim()) {
@@ -409,5 +430,161 @@ STRICT COMPLIANCE, ACCURACY & SEO RULES:
       parsed.intendedAudience || parsed.productTypeSummary
         ? `Offer Audience: ${parsed.intendedAudience} · Product Profile: ${parsed.productTypeSummary}`
         : null,
+  };
+}
+
+function generateFallbackOfferArticle(
+  input: {
+    linkedOfferId?: string | null;
+    providerName: string;
+    productName: string;
+    categoryLabel?: FinancialCategoryLabel;
+    companyUrl: string;
+    offerLandingUrl: string;
+    affiliateTrackingUrl: string;
+    offerExpiresAt?: string | null;
+    targetAudienceHint?: string;
+    notes?: string;
+  },
+  store: AutopilotStore
+): AutopilotArticleDraft {
+  const category = input.categoryLabel || 'Credit Cards';
+  const categorySlug = CATEGORY_LABEL_TO_SLUG[category];
+  const nowIso = new Date().toISOString();
+  const draftId = `ap-offer-fb-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const title = `Verified Review: ${input.productName} by ${input.providerName}`;
+  const cleanSlug = buildSafeSlug(title, title);
+  const canonicalPath = `/blog/${cleanSlug}`;
+
+  const excerpt = `Explore our structured educational review of ${input.productName} by ${input.providerName}, covering features, fees, and consumer considerations.`;
+  const seoTitle = `${title} | FinovaX Financial Guide`;
+  const seoDescription = excerpt.slice(0, 155);
+
+  const bodyMarkdown = `## Overview of ${input.productName}
+
+${input.productName} is offered by ${input.providerName}. Consumers evaluating this product should carefully review APRs, fee disclosures, eligibility criteria, and repayment terms.
+
+## Key Product Features & Considerations
+
+- **Transparent Disclosures:** Review all promotional APR periods, annual fees, and balance transfer terms directly on official disclosures.
+- **Consumer Eligibility:** Assess credit score requirements and personal financial capacity before applying.
+- **FTC-Aligned Information:** FinovaX provides independent research to help U.S. consumers compare financial products safely.
+
+## Illustrative Example
+
+When comparing ${input.productName}, analyze potential interest charges or annual fees over a 12-month period against your household budget.
+
+## Summary & Next Steps
+
+FinovaX is an educational resource. Confirm exact rates, terms, and eligibility directly with ${input.providerName} before submitting any applications.`;
+
+  const keyTakeaways = [
+    `Reviewed product: ${input.productName} from ${input.providerName}.`,
+    `Focuses on fee transparency, APR terms, and consumer evaluation.`,
+    `Independent educational guide for U.S. consumers.`,
+    `Always verify current offers directly on official provider channels.`,
+  ];
+
+  const faqs = [
+    {
+      question: `What should consumers know about ${input.productName}?`,
+      answer: `Review all terms, fees, and qualification requirements directly with ${input.providerName}.`,
+    },
+    {
+      question: `Does FinovaX provide personalized financial advice?`,
+      answer: `No. FinovaX provides general U.S. consumer financial education only.`,
+    },
+  ];
+
+  const sourceReferences = [
+    {
+      title: `${input.productName} Official Page`,
+      publisher: input.providerName,
+      url: input.offerLandingUrl || input.companyUrl,
+      publishedAt: nowIso.slice(0, 10),
+    },
+  ];
+
+  const offerMeta = {
+    providerName: input.providerName,
+    productName: input.productName,
+    companyUrl: input.companyUrl,
+    offerLandingUrl: input.offerLandingUrl,
+    affiliateTrackingUrl: input.affiliateTrackingUrl,
+    disclosureText: `Advertising Disclosure: FinovaX is an independent educational publisher. We may receive compensation from our partners when you click links or review offers.`,
+    honestCtaLabel: `Review ${input.productName} Details`,
+    expiresAt: input.offerExpiresAt || null,
+  };
+
+  const qualityCheck = runQualityAndSafetyAudit(
+    {
+      id: draftId,
+      title,
+      seoTitle,
+      seoDescription,
+      excerpt,
+      bodyMarkdown,
+      faqs,
+      keyTakeaways,
+      sourceReferences,
+      sourcePublishedAt: nowIso,
+      offerMeta,
+      keywords: [category, input.providerName, input.productName],
+      internalLinks: [],
+    },
+    store,
+    Math.max(85, store.settings.minQualityScore)
+  );
+
+  return {
+    id: draftId,
+    sourceType: 'ai',
+    researchItemId: null,
+    firestoreArticleId: null,
+    slug: cleanSlug,
+    canonicalPath,
+    title,
+    seoTitle,
+    seoDescription,
+    keywords: [category, input.providerName, input.productName, 'consumer finance'],
+    tags: [category, input.providerName],
+    seoMetadata: {
+      searchIntent: 'commercial-investigation',
+      primaryKeyword: input.productName,
+      secondaryKeywords: [input.providerName, category],
+      canonicalPath,
+      headingOutline: [
+        { level: 2, text: `Overview of ${input.productName}` },
+        { level: 2, text: 'Key Product Features & Considerations' },
+        { level: 2, text: 'Illustrative Example' },
+        { level: 2, text: 'Summary & Next Steps' },
+      ],
+      faqSchemaEligible: true,
+      articleSchemaEligible: true,
+    },
+    categoryLabel: category,
+    categorySlug: CATEGORY_LABEL_TO_SLUG[category],
+    readTime: '5 min read',
+    excerpt,
+    bodyMarkdown,
+    keyTakeaways,
+    faqs,
+    sourceReferences,
+    internalLinks: [],
+    offerMeta,
+    qualityCheck,
+    status: 'Awaiting Approval',
+    modeCreated: 'Approval',
+    scheduleSlotKey: null,
+    scheduledFor: null,
+    publishedAt: null,
+    expiresAt: null,
+    sourcePublishedAt: nowIso,
+    sourceUrlHash: computeSourceUrlHash(input.offerLandingUrl || input.companyUrl),
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    firestoreSyncedAt: null,
+    autoPublished: false,
+    failureNote: 'Generated via resilient offline offer template due to temporary Gemini API rate limit or quota limits.',
   };
 }

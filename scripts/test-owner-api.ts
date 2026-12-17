@@ -1,5 +1,16 @@
 import assert from 'node:assert/strict';
 import express from 'express';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const TEMP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'finovax-owner-api-test-'));
+const TEMP_STORE_PATH = path.join(TEMP_DIR, 'isolated-autopilot-store.json');
+fs.copyFileSync(path.resolve(__dirname, '../server-data/autopilot-store.json'), TEMP_STORE_PATH);
+process.env.FINOVAX_AUTOPILOT_STORE_PATH = TEMP_STORE_PATH;
 
 async function runOwnerApiTests() {
   console.log('Starting Owner API & Owner Console End-to-End Tests...\n');
@@ -100,9 +111,11 @@ async function runOwnerApiTests() {
   assert.ok(unauthBody.error, 'Error message present');
 
   console.log('\nALL OWNER API & CONSOLE TESTS PASSED SUCCESSFULLY!');
+  fs.rmSync(TEMP_DIR, { recursive: true, force: true });
 }
 
 runOwnerApiTests().catch((err) => {
+  fs.rmSync(TEMP_DIR, { recursive: true, force: true });
   console.error('Owner API Test Failed:', err);
   process.exit(1);
 });

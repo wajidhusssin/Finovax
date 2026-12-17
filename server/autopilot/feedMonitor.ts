@@ -6,6 +6,13 @@ import {
   type FinancialCategoryLabel,
   VALID_FINANCIAL_CATEGORIES,
 } from './types.ts';
+import {
+  classifyFinancialCategory,
+  evaluateTopicRelevance,
+  type TopicRelevanceEvaluation,
+} from './topicRelevance.ts';
+
+export { classifyFinancialCategory, evaluateTopicRelevance };
 
 export interface DiscoveredFeedItem {
   headline: string;
@@ -13,6 +20,10 @@ export interface DiscoveredFeedItem {
   publishedAt: string;
   summarySnippet: string;
   suggestedCategory: FinancialCategoryLabel;
+  relevanceScore?: number;
+  isRelevant?: boolean;
+  rejectionReason?: string | null;
+  sourceReliabilityTier?: 'official-gov' | 'reputable-us-media';
 }
 
 const USER_AGENT = 'FinovaX-Editorial-Bot/1.0 (+https://finovax.example/editorial-policy)';
@@ -209,46 +220,11 @@ function normalizeDateIso(raw: string): string {
   return new Date().toISOString();
 }
 
-export function classifyFinancialCategory(
-  headline: string,
-  snippet: string,
-  fallback: FinancialCategoryLabel
-): FinancialCategoryLabel {
-  const text = `${headline} ${snippet}`.toLowerCase();
-
-  if (/\b(mortgage|home equity|heloc|fha|va loan|refinance|housing|homebuyer|foreclosure|escrow)\b/.test(text)) {
-    return 'Mortgages';
-  }
-  if (/\b(auto loan|vehicle|car loan|dealership|auto finance|repossession)\b/.test(text)) {
-    return 'Auto Loans';
-  }
-  if (/\b(credit card|charge card|cash back|cardholder|interchange|late fee|schumer|apr card)\b/.test(text)) {
-    return 'Credit Cards';
-  }
-  if (/\b(credit score|credit report|fico|equifax|experian|transunion|credit bureau|credit building|medical debt|collection)\b/.test(text)) {
-    return 'Credit Building';
-  }
-  if (/\b(fdic|ncua|credit union|checking account|savings account|deposit insurance|overdraft|bank|certificate of deposit|apy)\b/.test(text)) {
-    return 'Banking and Savings';
-  }
-  if (/\b(small business|sba|commercial|business loan|merchant|corporate|sec |investor|securities|fraud|enforcement|treasury)\b/.test(text)) {
-    return 'Business Loans';
-  }
-  if (/\b(insurance|policyholder|premium|deductible|homeowners|auto coverage|life insurance)\b/.test(text)) {
-    return 'Insurance';
-  }
-  if (/\b(personal loan|installment loan|student loan|debt consolidation|payday|bnpl|buy now, pay later|lending)\b/.test(text)) {
-    return 'Personal Loans';
-  }
-
-  return VALID_FINANCIAL_CATEGORIES.includes(fallback) && CATEGORY_LABEL_TO_SLUG[fallback]
-    ? fallback
-    : 'Personal Loans';
-}
-
 function parseRssOrAtom(
   xml: string,
   fallbackCategory: FinancialCategoryLabel,
+  sourceOrg = '',
+  trustTier?: 'official-gov' | 'reputable-us-media',
   maxItems = 15
 ): DiscoveredFeedItem[] {
   const results: DiscoveredFeedItem[] = [];
@@ -272,12 +248,24 @@ function parseRssOrAtom(
       if (!headline || !link || !/^https:\/\//i.test(link)) continue;
 
       const summarySnippet = rawDesc.slice(0, 650) || headline;
+      const relevance = evaluateTopicRelevance(
+        headline,
+        summarySnippet,
+        sourceOrg,
+        link,
+        trustTier
+      );
+
       results.push({
         headline: headline.slice(0, 220),
         sourceUrl: link,
         publishedAt: normalizeDateIso(pubRaw),
         summarySnippet,
-        suggestedCategory: classifyFinancialCategory(headline, summarySnippet, fallbackCategory),
+        suggestedCategory: relevance.matchedCategory || classifyFinancialCategory(headline, summarySnippet, fallbackCategory),
+        relevanceScore: relevance.relevanceScore,
+        isRelevant: relevance.isRelevant,
+        rejectionReason: relevance.rejectionReason,
+        sourceReliabilityTier: relevance.sourceReliabilityTier,
       });
     }
     return results;
@@ -294,12 +282,24 @@ function parseRssOrAtom(
     if (!headline || !link || !/^https:\/\//i.test(link)) continue;
 
     const summarySnippet = rawDesc.slice(0, 650) || headline;
+    const relevance = evaluateTopicRelevance(
+      headline,
+      summarySnippet,
+      sourceOrg,
+      link,
+      trustTier
+    );
+
     results.push({
       headline: headline.slice(0, 220),
       sourceUrl: link,
       publishedAt: normalizeDateIso(pubRaw),
       summarySnippet,
-      suggestedCategory: classifyFinancialCategory(headline, summarySnippet, fallbackCategory),
+      suggestedCategory: relevance.matchedCategory || classifyFinancialCategory(headline, summarySnippet, fallbackCategory),
+      relevanceScore: relevance.relevanceScore,
+      isRelevant: relevance.isRelevant,
+      rejectionReason: relevance.rejectionReason,
+      sourceReliabilityTier: relevance.sourceReliabilityTier,
     });
   }
 
@@ -308,7 +308,9 @@ function parseRssOrAtom(
 
 function parseFederalRegisterJson(
   jsonText: string,
-  fallbackCategory: FinancialCategoryLabel
+  fallbackCategory: FinancialCategoryLabel,
+  sourceOrg = 'Federal Register',
+  trustTier?: 'official-gov' | 'reputable-us-media'
 ): DiscoveredFeedItem[] {
   const parsed = JSON.parse(jsonText) as {
     results?: {
@@ -326,7 +328,7 @@ function parseFederalRegisterJson(
   }
 
   const items: DiscoveredFeedItem[] = [];
-  for (const doc of parsed.results.slice(0, 12)) {
+  for (const doc of parsed.results.slice(0, 15)) {
     const headline = String(doc.title || '').trim();
     const link = String(doc.html_url || '').trim();
     if (!headline || !/^https:\/\//i.test(link)) continue;
@@ -334,12 +336,24 @@ function parseFederalRegisterJson(
       String(doc.abstract || '').trim() ||
       `Official ${doc.type || 'Notice'} (${doc.document_number || 'Federal Register'}) published ${doc.publication_date || ''}.`;
 
+    const relevance = evaluateTopicRelevance(
+      headline,
+      snippet,
+      sourceOrg,
+      link,
+      trustTier
+    );
+
     items.push({
       headline: headline.slice(0, 220),
       sourceUrl: link,
       publishedAt: normalizeDateIso(String(doc.publication_date || '')),
       summarySnippet: snippet.slice(0, 650),
-      suggestedCategory: classifyFinancialCategory(headline, snippet, fallbackCategory),
+      suggestedCategory: relevance.matchedCategory || classifyFinancialCategory(headline, snippet, fallbackCategory),
+      relevanceScore: relevance.relevanceScore,
+      isRelevant: relevance.isRelevant,
+      rejectionReason: relevance.rejectionReason,
+      sourceReliabilityTier: relevance.sourceReliabilityTier,
     });
   }
   return items;
@@ -348,7 +362,9 @@ function parseFederalRegisterJson(
 function parseTreasuryFiscalRatesJson(
   jsonText: string,
   sourceUrl: string,
-  fallbackCategory: FinancialCategoryLabel
+  fallbackCategory: FinancialCategoryLabel,
+  sourceOrg = 'U.S. Department of the Treasury (Fiscal Data)',
+  trustTier?: 'official-gov' | 'reputable-us-media'
 ): DiscoveredFeedItem[] {
   const parsed = JSON.parse(jsonText) as {
     data?: {
@@ -372,13 +388,26 @@ function parseTreasuryFiscalRatesJson(
   const headline = `U.S. Treasury Average Interest Rates Update (${latestDate})`;
   const summarySnippet = `Official U.S. Department of the Treasury Fiscal Data benchmark report for ${latestDate}. Reported security rates: ${rateSummaries}. Used for consumer context on macro interest rate environments.`;
 
+  const itemUrl = `https://fiscaldata.treasury.gov/datasets/average-interest-rates-treasury-securities/average-interest-rates-on-u-s-treasury-securities#${latestDate}`;
+  const relevance = evaluateTopicRelevance(
+    headline,
+    summarySnippet,
+    sourceOrg,
+    itemUrl,
+    trustTier
+  );
+
   return [
     {
       headline,
-      sourceUrl: `https://fiscaldata.treasury.gov/datasets/average-interest-rates-treasury-securities/average-interest-rates-on-u-s-treasury-securities#${latestDate}`,
+      sourceUrl: itemUrl,
       publishedAt: normalizeDateIso(latestDate),
       summarySnippet,
-      suggestedCategory: classifyFinancialCategory(headline, summarySnippet, fallbackCategory || 'Mortgages'),
+      suggestedCategory: relevance.matchedCategory || classifyFinancialCategory(headline, summarySnippet, fallbackCategory || 'Banking and Savings'),
+      relevanceScore: relevance.relevanceScore,
+      isRelevant: relevance.isRelevant,
+      rejectionReason: relevance.rejectionReason,
+      sourceReliabilityTier: relevance.sourceReliabilityTier,
     },
   ];
 }
@@ -416,13 +445,29 @@ export async function fetchFeedFromSource(
       }
 
       if (source.type === 'federal-register-json') {
-        return parseFederalRegisterJson(text, source.defaultCategory);
+        return parseFederalRegisterJson(
+          text,
+          source.defaultCategory,
+          source.organization,
+          source.trustTier
+        );
       }
       if (source.type === 'treasury-fiscal-json') {
-        return parseTreasuryFiscalRatesJson(text, safeUrl.toString(), source.defaultCategory);
+        return parseTreasuryFiscalRatesJson(
+          text,
+          safeUrl.toString(),
+          source.defaultCategory,
+          source.organization,
+          source.trustTier
+        );
       }
 
-      const items = parseRssOrAtom(text, source.defaultCategory);
+      const items = parseRssOrAtom(
+        text,
+        source.defaultCategory,
+        source.organization,
+        source.trustTier
+      );
       if (items.length === 0) {
         throw new Error('No valid RSS/Atom entries with HTTPS URLs found in feed.');
       }

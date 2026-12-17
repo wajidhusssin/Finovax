@@ -53,6 +53,10 @@ import {
   type SourceReference,
   VALID_FINANCIAL_CATEGORIES,
 } from './types.ts';
+import {
+  evaluateTopicRelevance,
+  MINIMUM_CONSUMER_RELEVANCE_SCORE,
+} from './topicRelevance.ts';
 
 let activeRunPromise: Promise<AutopilotExecutionLog> | null = null;
 let schedulerTimer: NodeJS.Timeout | null = null;
@@ -148,6 +152,25 @@ export async function runAutopilotCycle(options: {
             const dup = findClosestDuplicate(entry.headline, entry.sourceUrl, store);
             const isDup = dup.exactUrlMatch || dup.similarityScore >= 0.72;
 
+            const relevance =
+              entry.relevanceScore !== undefined
+                ? {
+                    relevanceScore: entry.relevanceScore,
+                    isRelevant: entry.isRelevant ?? true,
+                    rejectionReason: entry.rejectionReason ?? null,
+                    matchedCategory: entry.suggestedCategory,
+                    sourceReliabilityTier: entry.sourceReliabilityTier || source.trustTier,
+                  }
+                : evaluateTopicRelevance(
+                    entry.headline,
+                    entry.summarySnippet,
+                    source.organization,
+                    entry.sourceUrl,
+                    source.trustTier
+                  );
+
+            const isConsumerRelevant = relevance.isRelevant;
+
             const queueItem: ResearchQueueItem = {
               id: `rq-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
               sourceId: source.id,
@@ -157,18 +180,30 @@ export async function runAutopilotCycle(options: {
               publishedAt: entry.publishedAt,
               headline: entry.headline,
               summarySnippet: entry.summarySnippet,
-              suggestedCategory: entry.suggestedCategory,
-              status: isDup ? 'duplicate-skipped' : 'queued',
+              suggestedCategory: relevance.matchedCategory,
+              status: isDup
+                ? 'duplicate-skipped'
+                : !isConsumerRelevant
+                ? 'rejected-irrelevant'
+                : 'queued',
               similarityScore: dup.similarityScore,
               duplicateOfTitle: dup.duplicateOfTitle,
               draftId: null,
               error: null,
               discoveredAt: new Date().toISOString(),
+              relevanceScore: relevance.relevanceScore,
+              rejectionReason: isDup
+                ? `Duplicate of "${dup.duplicateOfTitle}"`
+                : relevance.rejectionReason,
+              sourceReliabilityTier: relevance.sourceReliabilityTier,
+              isConsumerRelevant,
             };
 
             store.researchQueue.unshift(queueItem);
             if (isDup) {
               duplicatesSkipped += 1;
+            } else if (!isConsumerRelevant) {
+              // Discovered but rejected as non-consumer administrative notice or below threshold
             } else {
               topicsDiscovered += 1;
             }
@@ -192,7 +227,13 @@ export async function runAutopilotCycle(options: {
           Math.min(5, options.maxDraftsOverride ?? store.settings.maxDraftsPerRun)
         );
 
-        const allQueued = store.researchQueue.filter((q) => q.status === 'queued');
+        // Strictly exclude items with status !== 'queued' or with low relevance / rejection reason
+        const allQueued = store.researchQueue.filter(
+          (q) =>
+            q.status === 'queued' &&
+            (q.relevanceScore === undefined || q.relevanceScore >= 65) &&
+            !q.rejectionReason
+        );
         const matchingCategory = allQueued.filter(
           (q) => q.suggestedCategory === resolvedTargetCategory
         );
@@ -455,14 +496,6 @@ export async function applyPublishingPolicyToDraft(
 export async function generateDraftForSpecificItem(
   itemId: string
 ): Promise<{ ok: true; draft: AutopilotArticleDraft } | { ok: false; error: string }> {
-  if (!isGeminiConfigured()) {
-    return {
-      ok: false,
-      error:
-        'GEMINI_API_KEY is not configured in the server environment. Please configure GEMINI_API_KEY to run AI research and drafting.',
-    };
-  }
-
   const store = loadAutopilotStore();
   const item = store.researchQueue.find((q) => q.id === itemId);
   if (!item) {
@@ -474,6 +507,52 @@ export async function generateDraftForSpecificItem(
     if (existing) {
       return { ok: true, draft: existing };
     }
+  }
+
+  // Guard against drafting irrelevant or weakly relevant topics
+  if (
+    item.status === 'rejected-irrelevant' ||
+    (item.relevanceScore !== undefined && item.relevanceScore < MINIMUM_CONSUMER_RELEVANCE_SCORE) ||
+    item.rejectionReason
+  ) {
+    return {
+      ok: false,
+      error: `Cannot draft article: Topic was rejected as irrelevant or below minimum consumer threshold (${item.relevanceScore ?? 0}/100). Reason: ${item.rejectionReason || 'Topic lacks consumer financial relevance'}`,
+    };
+  }
+
+  // If item was queued prior to scoring, evaluate on-the-fly to prevent drafting weakly relevant topics
+  if (item.relevanceScore === undefined) {
+    const evalResult = evaluateTopicRelevance(
+      item.headline,
+      item.summarySnippet,
+      item.sourceOrg,
+      item.sourceUrl
+    );
+    item.relevanceScore = evalResult.relevanceScore;
+    item.rejectionReason = evalResult.rejectionReason;
+    item.sourceReliabilityTier = evalResult.sourceReliabilityTier;
+    item.isConsumerRelevant = evalResult.isRelevant;
+    if (evalResult.matchedCategory) {
+      item.suggestedCategory = evalResult.matchedCategory;
+    }
+
+    if (!evalResult.isRelevant) {
+      item.status = 'rejected-irrelevant';
+      saveAutopilotStore(store);
+      return {
+        ok: false,
+        error: `Cannot draft article: Topic scored ${evalResult.relevanceScore}/100 (below minimum threshold of ${MINIMUM_CONSUMER_RELEVANCE_SCORE}/100). Reason: ${evalResult.rejectionReason || 'Topic lacks consumer financial relevance'}`,
+      };
+    }
+  }
+
+  if (!isGeminiConfigured()) {
+    return {
+      ok: false,
+      error:
+        'GEMINI_API_KEY is not configured in the server environment. Please configure GEMINI_API_KEY to run AI research and drafting.',
+    };
   }
 
   const startedAt = new Date().toISOString();

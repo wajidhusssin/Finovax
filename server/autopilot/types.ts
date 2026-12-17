@@ -59,12 +59,16 @@ export interface ResearchQueueItem {
   headline: string;
   summarySnippet: string;
   suggestedCategory: FinancialCategoryLabel;
-  status: 'queued' | 'researching' | 'drafted' | 'duplicate-skipped' | 'failed';
+  status: 'queued' | 'researching' | 'drafted' | 'duplicate-skipped' | 'failed' | 'rejected-irrelevant';
   similarityScore: number;
   duplicateOfTitle: string | null;
   draftId: string | null;
   error: string | null;
   discoveredAt: string;
+  relevanceScore?: number;
+  rejectionReason?: string | null;
+  sourceReliabilityTier?: 'official-gov' | 'reputable-us-media';
+  isConsumerRelevant?: boolean;
 }
 
 export interface SourceReference {

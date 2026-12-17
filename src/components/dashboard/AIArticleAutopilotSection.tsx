@@ -1937,6 +1937,10 @@ export function AIArticleAutopilotSection({
                     label: `Drafted (${overview.researchQueue.filter((r) => r.status === 'drafted').length})`,
                   },
                   {
+                    id: 'rejected-irrelevant',
+                    label: `Filtered Out (${overview.researchQueue.filter((r) => r.status === 'rejected-irrelevant').length})`,
+                  },
+                  {
                     id: 'duplicate-skipped',
                     label: `Duplicates (${overview.researchQueue.filter((r) => r.status === 'duplicate-skipped').length})`,
                   },
@@ -2007,13 +2011,31 @@ export function AIArticleAutopilotSection({
                               ? 'bg-[#10B981]/15 text-[#10B981]'
                               : item.status === 'duplicate-skipped'
                               ? 'bg-slate-800 text-slate-300'
+                              : item.status === 'rejected-irrelevant'
+                              ? 'bg-amber-950/40 text-amber-300 border border-amber-900/40'
                               : item.status === 'failed'
                               ? 'bg-rose-950/60 text-rose-300'
-                              : 'bg-amber-950/50 text-amber-300'
+                              : 'bg-emerald-950/50 text-emerald-300'
                           }`}
                         >
-                          {item.status}
+                          {item.status === 'rejected-irrelevant' ? 'Filtered Out' : item.status}
                         </span>
+                        {item.relevanceScore !== undefined && (
+                          <span
+                            className={`px-2 py-0.5 rounded text-[11px] font-semibold tabular-nums ${
+                              item.relevanceScore >= 65
+                                ? 'bg-emerald-950/60 text-emerald-300'
+                                : 'bg-amber-950/50 text-amber-300'
+                            }`}
+                          >
+                            Relevance: {item.relevanceScore}/100
+                          </span>
+                        )}
+                        {item.sourceReliabilityTier && (
+                          <span className="text-[11px] text-slate-400">
+                            [{item.sourceReliabilityTier === 'official-gov' ? 'Official Gov' : 'Media'}]
+                          </span>
+                        )}
                         {item.similarityScore > 0 && (
                           <span className="text-[11px] text-[#94A3B8] tabular-nums">
                             Similarity: {(item.similarityScore * 100).toFixed(0)}%
@@ -2024,6 +2046,11 @@ export function AIArticleAutopilotSection({
                         {item.headline}
                       </h3>
                       <p className="text-xs text-[#94A3B8] line-clamp-2">{item.summarySnippet}</p>
+                      {item.rejectionReason && (
+                        <p className="text-[11px] text-amber-400/95 font-medium">
+                          Filtered reason: {item.rejectionReason}
+                        </p>
+                      )}
                       {item.duplicateOfTitle && item.status === 'duplicate-skipped' && (
                         <p className="text-[11px] text-amber-300">
                           Skipped duplicate of: &ldquo;{item.duplicateOfTitle}&rdquo;
@@ -2074,7 +2101,7 @@ export function AIArticleAutopilotSection({
                               ? 'Writing with AI...'
                               : item.status === 'failed'
                               ? 'Retry Draft'
-                              : item.status === 'duplicate-skipped'
+                              : item.status === 'duplicate-skipped' || item.status === 'rejected-irrelevant'
                               ? 'Override & Draft'
                               : 'Research & Draft'}
                           </span>

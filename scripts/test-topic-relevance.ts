@@ -32,12 +32,14 @@ delete process.env.FIRESTORE_EMULATOR_HOST;
 async function runTopicRelevanceTests() {
   console.log('--- FinovaX Topic Relevance & Classification Test Suite ---');
 
-  const {
-    classifyFinancialCategory,
-    evaluateTopicRelevance,
-    determineSourceReliabilityTier,
-    MINIMUM_CONSUMER_RELEVANCE_SCORE,
-  } = await import('../server/autopilot/topicRelevance.ts');
+  try {
+    const {
+      classifyFinancialCategory,
+      evaluateTopicRelevance,
+      evaluateTopicFreshness,
+      determineSourceReliabilityTier,
+      MINIMUM_CONSUMER_RELEVANCE_SCORE,
+    } = await import('../server/autopilot/topicRelevance.ts');
 
   // TEST 1: Source Reliability Tier Assessment
   console.log('\n[1/6] Testing Source Reliability Tier Assessment...');
@@ -60,6 +62,16 @@ async function runTopicRelevanceTests() {
     determineSourceReliabilityTier('Associated Press', 'https://apnews.com/business/personal-finance'),
     'reputable-us-media',
     'AP must be classified as reputable-us-media'
+  );
+  assert.equal(
+    determineSourceReliabilityTier('FHFA', 'https://www.fhfa.gov/news/news-release'),
+    'official-gov',
+    'FHFA must be classified as official-gov'
+  );
+  assert.equal(
+    determineSourceReliabilityTier('FINRA', 'https://www.finra.org/investors/insights'),
+    'official-gov',
+    'FINRA must be classified as official-gov'
   );
   console.log('✓ Source reliability tiers accurately detected.');
 
@@ -265,6 +277,60 @@ async function runTopicRelevanceTests() {
     );
     console.log(`  ✓ Correctly rejected (${res.relevanceScore}/100): "${tc.headline.slice(0, 48)}..." -> ${res.rejectionReason}`);
   }
+
+  // TEST 3B: Freshness Checks, Corporate PR/Earnings/Unrelated IP Noise & Research Notes
+  console.log('\n[3B] Testing Topic Freshness, PR/Earnings/IP Disqualification & Research Notes...');
+  const freshCheck = evaluateTopicFreshness(new Date(Date.now() - 5 * 86_400_000).toISOString());
+  assert.equal(freshCheck.freshnessStatus, 'fresh');
+  const agingCheck = evaluateTopicFreshness(new Date(Date.now() - 200 * 86_400_000).toISOString());
+  assert.equal(agingCheck.freshnessStatus, 'aging');
+  const staleCheck = evaluateTopicFreshness(new Date(Date.now() - 420 * 86_400_000).toISOString());
+  assert.equal(staleCheck.freshnessStatus, 'stale');
+
+  const staleEval = evaluateTopicRelevance(
+    'CFPB Finalizes Credit Card Late Fee Cap Rule',
+    'Credit card issuers face new late fee restrictions protecting U.S. cardholders.',
+    'Consumer Financial Protection Bureau',
+    'https://www.consumerfinance.gov/newsroom/late-fee-cap',
+    'official-gov',
+    new Date(Date.now() - 420 * 86_400_000).toISOString()
+  );
+  assert.equal(staleEval.isRelevant, false, 'Stale topic >365 days must be rejected');
+  assert.equal(staleEval.freshnessStatus, 'stale');
+  assert.match(staleEval.rejectionReason || '', /outdated|stale/i);
+
+  const prWireEval = evaluateTopicRelevance(
+    'Acme FinTech Announces Expansion via PR Newswire Ahead of Conference',
+    'Acme FinTech announced fourth quarter financial results and net income earnings per share growth.',
+    'PR Newswire',
+    'https://www.prnewswire.com/news-releases/acme-fintech-q4.html'
+  );
+  assert.equal(prWireEval.isRelevant, false, 'PR wire / corporate earnings release must be rejected');
+
+  const patentEval = evaluateTopicRelevance(
+    'Federal Court Rules on Payment Terminal Patent Infringement Lawsuit',
+    'Dispute between hardware vendors over trademark infringement and semiconductor patents.',
+    'Reuters',
+    'https://www.reuters.com/legal/patent-infringement-terminals'
+  );
+  assert.equal(patentEval.isRelevant, false, 'Unrelated patent/trademark dispute must be rejected');
+
+  const enrichedFreshEval = evaluateTopicRelevance(
+    'Federal Reserve Updates Consumer Credit Card APR and Personal Loan Rate Data',
+    'Quarterly consumer credit G.19 release detailing average commercial bank APRs for personal loans and credit card accounts.',
+    'Federal Reserve',
+    'https://www.federalreserve.gov/releases/g19/current/',
+    'official-gov',
+    new Date().toISOString()
+  );
+  assert.equal(enrichedFreshEval.isRelevant, true);
+  assert.equal(enrichedFreshEval.freshnessStatus, 'fresh');
+  assert.ok(
+    enrichedFreshEval.researchNotes &&
+      enrichedFreshEval.researchNotes.includes('Verified official-gov source') &&
+      enrichedFreshEval.researchNotes.includes('Consumer impact signals:')
+  );
+  console.log('✓ Freshness, PR/earnings/IP rejection, and researchNotes generation verified.');
 
   // TEST 4: Category Classification Never Matches Single-Word False Triggers
   console.log('\n[4/7] Testing Category Classifier Resilience to False Positive Single Words...');
@@ -512,12 +578,13 @@ async function runTopicRelevanceTests() {
     console.log(`✓ Production store integrity confirmed: ${finalData.researchQueue.length} records preserved untouched.`);
   }
 
-  // Cleanup temp dir
-  fs.rmSync(TEMP_DIR, { recursive: true, force: true });
-
   console.log('\n======================================================');
   console.log('🎉 ALL TOPIC RELEVANCE TESTS PASSED (0 failures)');
   console.log('======================================================');
+  } finally {
+    // Always cleanup temp dir even if a test fails
+    fs.rmSync(TEMP_DIR, { recursive: true, force: true });
+  }
 }
 
 runTopicRelevanceTests().catch((err) => {

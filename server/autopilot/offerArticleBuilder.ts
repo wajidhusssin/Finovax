@@ -6,7 +6,11 @@ import {
   fetchPublicWebPageSummary,
   validateSafeExternalUrl,
 } from './feedMonitor.ts';
-import { buildInternalLinkSuggestions, runQualityAndSafetyAudit } from './qualityGate.ts';
+import {
+  buildInternalLinkSuggestions,
+  extractMarkdownHeadingOutline,
+  runQualityAndSafetyAudit,
+} from './qualityGate.ts';
 import { EXISTING_PUBLIC_ARTICLES_SEED } from './store.ts';
 import {
   type ArticleOfferMeta,
@@ -326,6 +330,12 @@ STRICT COMPLIANCE, ACCURACY & SEO RULES:
         .slice(0, 5)
     : [];
 
+  const keywords = Array.isArray(parsed.keywords)
+    ? parsed.keywords.map((k) => String(k).trim()).filter(Boolean).slice(0, 10)
+    : [providerName, productName, normalizedCategory];
+  const canonicalPath = `/blog/${cleanSlug}`;
+  const headingAudit = extractMarkdownHeadingOutline(title, bodyMarkdown);
+
   const internalLinks = store.settings.autoInternalLinking
     ? buildInternalLinkSuggestions(normalizedCategory, `${title} ${bodyMarkdown}`)
     : [];
@@ -343,6 +353,8 @@ STRICT COMPLIANCE, ACCURACY & SEO RULES:
       sourceReferences,
       sourcePublishedAt: nowIso,
       offerMeta,
+      keywords,
+      internalLinks,
     },
     store,
     Math.max(85, store.settings.minQualityScore)
@@ -355,12 +367,21 @@ STRICT COMPLIANCE, ACCURACY & SEO RULES:
     researchItemId: null,
     firestoreArticleId: null,
     slug: cleanSlug,
+    canonicalPath,
     title,
     seoTitle,
     seoDescription,
-    keywords: Array.isArray(parsed.keywords)
-      ? parsed.keywords.map((k) => String(k).trim()).filter(Boolean).slice(0, 10)
-      : [providerName, productName, normalizedCategory],
+    keywords,
+    tags: [normalizedCategory, providerName].slice(0, 5),
+    seoMetadata: {
+      searchIntent: 'commercial-investigation',
+      primaryKeyword: keywords[0] || productName,
+      secondaryKeywords: keywords.slice(1, 5),
+      canonicalPath,
+      headingOutline: headingAudit.outline,
+      faqSchemaEligible: faqs.length >= 2,
+      articleSchemaEligible: true,
+    },
     categoryLabel: normalizedCategory,
     categorySlug,
     readTime: (parsed.readTime || '6 min read').trim().slice(0, 30),

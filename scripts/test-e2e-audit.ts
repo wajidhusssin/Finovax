@@ -143,9 +143,42 @@ async function runE2EAudit() {
         faqs: [],
       },
     ]);
+    const seoUtil = await import('../src/utils/seo.ts');
+    const seoArticleConfig = seoUtil.getSeoForPage('blog/fresh-apr-guide', [
+      {
+        id: 'fresh-1',
+        slug: 'fresh-apr-guide',
+        title: 'Fresh APR Guide',
+        seoTitle: 'Fresh APR Guide | FinovaX',
+        seoDescription: 'Comparing personal loan APR disclosures.',
+        excerpt: 'Comparing personal loan APR disclosures',
+        categoryLabel: 'Personal Loans',
+        categorySlug: 'personal-loans',
+        readTime: '5 min read',
+        publishedAt: freshDate,
+        lastReviewedAt: freshDate,
+        authorName: 'FinovaX Editorial Team',
+        authorRole: 'Research Desk',
+        reviewerName: 'Wajid Hussain (FinovaX Editorial Compliance Review)',
+        contentParagraphs: ['Educational APR overview'],
+        keyTakeaways: ['Confirm terms'],
+        faqs: [],
+      },
+    ]);
+    assert.equal(seoArticleConfig.robots, 'index, follow');
+    assert.match(seoArticleConfig.ogImage, /^https?:\/\//);
+    const graphNodes = (seoArticleConfig.jsonLd['@graph'] as Record<string, unknown>[]) || [];
+    const articleNode = graphNodes.find((n) => n['@type'] === 'Article') as Record<string, unknown>;
+    assert.ok(articleNode);
+    assert.deepEqual(articleNode.reviewedBy, {
+      '@type': 'Person',
+      name: 'Wajid Hussain (FinovaX Editorial Compliance Review)',
+    });
+    assert.equal(articleNode.dateModified, freshDate);
+
     assert.equal(searchResults.some((r) => r.id === 'article-fresh-apr-guide'), true);
     assert.equal(searchResults.some((r) => r.id === 'article-expired-apr-guide'), false);
-    pass('Router paths, default dark theme sync, 10-day freshness exclusion, and public search verified');
+    pass('Router paths, default dark theme sync, 10-day freshness exclusion, YMYL JSON-LD & public search verified');
 
     // 2. Auth, Owner Password Reset & URL Sanitization Guards
     console.log('\n2. E2E Audit: Auth Guards, Owner Password Reset & URL Sanitization');
@@ -254,6 +287,7 @@ async function runE2EAudit() {
       assert.equal(sitemapRes.status, 200);
       const sitemapXml = await sitemapRes.text();
       assert.match(sitemapXml, /<loc>https?:\/\/[^<]+\/credit-cards<\/loc>/);
+      assert.match(sitemapXml, /<lastmod>\d{4}-\d{2}-\d{2}<\/lastmod>/);
       assert.doesNotMatch(sitemapXml, /apr-vs-interest-rate-us-loans/);
 
       // Public static fallback sitemap also purged retired baseline slugs
@@ -264,6 +298,8 @@ async function runE2EAudit() {
       assert.equal(homeHtmlRes.status, 200);
       const homeHtml = await homeHtmlRes.text();
       assert.match(homeHtml, /<title>FinovaX/);
+      assert.match(homeHtml, /<meta property="og:image" content="https?:\/\/[^"]+"/);
+      assert.match(homeHtml, /<meta name="twitter:image" content="https?:\/\/[^"]+"/);
 
       const adminHtmlRes = await fetch(`${serverOrigin}/admin`);
       assert.equal(adminHtmlRes.status, 200);
@@ -279,6 +315,10 @@ async function runE2EAudit() {
       const logoRes = await fetch(`${serverOrigin}/assets/finovax-logo.png`);
       assert.equal(logoRes.status, 200);
       assert.equal(logoRes.headers.get('content-type'), 'image/png');
+
+      const heroImgRes = await fetch(`${serverOrigin}/assets/images/hero_us_fintech_1797005942471.jpg`);
+      assert.equal(heroImgRes.status, 200);
+      assert.match(heroImgRes.headers.get('content-type') || '', /^image\/jpeg/);
 
       // Contact form API: validation, honeypot rejection, successful submission, rate limiting
       const invalidContact = await fetch(`${serverOrigin}/api/contact`, {
@@ -342,13 +382,27 @@ async function runE2EAudit() {
       'utf8'
     );
 
+    const headerSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/components/Header.tsx'), 'utf8');
+    const appSrc = fs.readFileSync(path.join(REPO_ROOT, 'src/App.tsx'), 'utf8');
+
     assert.doesNotMatch(contactSrc, /text-red-200/);
     assert.match(cssSrc, /bg-rose-950\\\/30/);
     assert.match(publishModalSrc, /e\.key === 'Escape'/);
     assert.match(autopilotSrc, /editError && \(/);
     assert.match(autopilotSrc, /aria-labelledby="edit-draft-modal-title"/);
     assert.match(autopilotSrc, /aria-label="Close edit draft modal"/);
-    pass('Light-theme contrast tokens, inline modal validation error, and Escape/ARIA modal hooks verified');
+    assert.equal(
+      (headerSrc.match(/href=\{getPathForPage\('admin'\)\}/g) || []).length >= 2,
+      true,
+      'Header.tsx must provide both desktop and mobile Admin Login links to /admin'
+    );
+    assert.equal(
+      (headerSrc.match(/<span>Admin Login<\/span>/g) || []).length >= 2,
+      true,
+      'Header.tsx must display Admin Login in desktop header and mobile drawer'
+    );
+    assert.match(appSrc, /if\s*\(isAdminPage\(currentPage\)\)\s*\{\s*if\s*\(!ownerSession\)\s*\{\s*return\s*\(\s*<OwnerLoginPage/);
+    pass('Light-theme contrast tokens, modal ARIA hooks, desktop/mobile Admin Login nav, and /admin auth gate verified');
 
     // 6. Verify Production Files Untouched
     const prodStoreAfter = snapshotFile(PROD_STORE_PATH);

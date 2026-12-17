@@ -158,10 +158,156 @@ const PROHIBITED_ADVICE_PATTERNS: { pattern: RegExp; reason: string }[] = [
     pattern: /\b(apply now and get \$?\d+|pre-approved for \$?\d+)\b/i,
     reason: 'Contains promotional solicitation or implied pre-approval.',
   },
+  {
+    pattern: /\b(guaranteed (?:credit score boost|apr reduction|investment return)|boost your score by \d+ points overnight)\b/i,
+    reason: 'Contains prohibited guarantee of credit-score or financial return outcome.',
+  },
+];
+
+const UNSUPPORTED_CLAIM_PATTERNS: { pattern: RegExp; reason: string }[] = [
+  {
+    pattern: /\b(lender a|lender b|acme bank|sample lender|verified apr of \d+\.\d+%)\b/i,
+    reason: 'Detected placeholder lender text or unverified specific rate label.',
+  },
+  {
+    pattern: /\b(100% of americans|every consumer saves \$\d+|proven to double your savings)\b/i,
+    reason: 'Detected unsupported blanket statistical or outcome claim without primary source citation.',
+  },
 ];
 
 const HIGH_RISK_TOPICS_PATTERN =
   /\b(enforcement action|cease and desist|bank failure|receivership|fdic closed|federal funds rate|fomc|interest rate cut|interest rate hike|rule change|final rule|consent order|sec charges|scam alert)\b/i;
+
+export interface HeadingHierarchyResult {
+  outline: { level: 'H1' | 'H2' | 'H3'; text: string }[];
+  hasInlineH1: boolean;
+  hasSkippedLevel: boolean;
+  h2Count: number;
+  h3Count: number;
+  isValid: boolean;
+  issues: string[];
+}
+
+export function extractMarkdownHeadingOutline(
+  title: string,
+  bodyMarkdown: string
+): HeadingHierarchyResult {
+  const outline: { level: 'H1' | 'H2' | 'H3'; text: string }[] = [];
+  if (title.trim()) {
+    outline.push({ level: 'H1', text: title.trim() });
+  }
+
+  let hasInlineH1 = false;
+  let hasSkippedLevel = false;
+  let h2Count = 0;
+  let h3Count = 0;
+  let lastLevel = 1; // H1 is article title
+  const issues: string[] = [];
+
+  for (const rawLine of bodyMarkdown.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    const match = /^(#{1,6})\s+(.+)$/.exec(line);
+    if (!match) continue;
+    const level = match[1].length;
+    const text = match[2].trim();
+
+    if (level === 1) {
+      hasInlineH1 = true;
+      issues.push(`Inline H1 "# ${text}" found in bodyMarkdown; article title already serves as single page H1.`);
+    } else if (level === 2) {
+      h2Count += 1;
+      outline.push({ level: 'H2', text });
+      lastLevel = 2;
+    } else if (level === 3) {
+      if (lastLevel < 2) {
+        hasSkippedLevel = true;
+        issues.push(`Heading "### ${text}" appears before any ## H2 section.`);
+      }
+      h3Count += 1;
+      outline.push({ level: 'H3', text });
+      lastLevel = 3;
+    } else {
+      if (level - lastLevel > 1) {
+        hasSkippedLevel = true;
+        issues.push(`Skipped heading hierarchy to H${level} ("${text}").`);
+      }
+      lastLevel = level;
+    }
+  }
+
+  if (h2Count === 0) {
+    issues.push('Missing ## H2 section headings in article body.');
+  }
+
+  return {
+    outline,
+    hasInlineH1,
+    hasSkippedLevel,
+    h2Count,
+    h3Count,
+    isValid: !hasInlineH1 && !hasSkippedLevel && h2Count >= 1,
+    issues,
+  };
+}
+
+export interface KeywordStuffingResult {
+  isStuffed: boolean;
+  offendingTerm: string | null;
+  detail: string;
+}
+
+export function detectKeywordStuffing(
+  bodyMarkdown: string,
+  keywords: string[] = []
+): KeywordStuffingResult {
+  const cleanWords = bodyMarkdown
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 4 && !STOP_WORDS.has(w));
+
+  if (cleanWords.length < 40) {
+    return { isStuffed: false, offendingTerm: null, detail: 'No keyword stuffing detected.' };
+  }
+
+  // Check explicit target keywords density
+  const bodyLower = bodyMarkdown.toLowerCase();
+  const totalWords = bodyMarkdown.trim().split(/\s+/).filter(Boolean).length;
+  for (const rawKw of keywords) {
+    const kw = rawKw.trim().toLowerCase();
+    if (kw.length < 4) continue;
+    const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const matches = bodyLower.match(new RegExp(`\\b${escaped}\\b`, 'g'));
+    const count = matches ? matches.length : 0;
+    const kwWordLen = kw.split(/\s+/).length;
+    const density = (count * kwWordLen) / Math.max(1, totalWords);
+    if (count >= 8 && density > 0.045) {
+      return {
+        isStuffed: true,
+        offendingTerm: rawKw,
+        detail: `Keyword "${rawKw}" appears ${count} times (${(density * 100).toFixed(1)}% density), exceeding natural writing limits.`,
+      };
+    }
+  }
+
+  // Check single non-stop word over-repetition
+  const freq = new Map<string, number>();
+  for (const w of cleanWords) {
+    freq.set(w, (freq.get(w) || 0) + 1);
+  }
+  for (const [word, count] of freq.entries()) {
+    const density = count / Math.max(1, totalWords);
+    if (count >= 12 && density > 0.06) {
+      return {
+        isStuffed: true,
+        offendingTerm: word,
+        detail: `Term "${word}" repeated ${count} times (${(density * 100).toFixed(1)}% density), indicating unnatural keyword stuffing.`,
+      };
+    }
+  }
+
+  return { isStuffed: false, offendingTerm: null, detail: 'Natural keyword distribution.' };
+}
 
 export function runQualityAndSafetyAudit(
   draft: Pick<
@@ -177,17 +323,19 @@ export function runQualityAndSafetyAudit(
     | 'sourceReferences'
     | 'sourcePublishedAt'
     | 'offerMeta'
-  >,
+  > & {
+    keywords?: string[];
+    internalLinks?: InternalLinkSuggestion[];
+  },
   store: AutopilotStoreState,
-  minQualityScore = 78
+  minQualityScore = 85
 ): QualityCheckResult {
   const combinedText = `${draft.title}\n${draft.excerpt}\n${draft.bodyMarkdown}`;
   const checks: QualityCheckResult['checks'] = [];
   const warnings: string[] = [];
   const blockingIssues: string[] = [];
-  let score = 100;
 
-  // 1. Source reliability & valid HTTPS URL check
+  // 1. Source reliability & freshness (Pillar 1: max 15)
   const validSources = (draft.sourceReferences || []).filter((ref) => {
     try {
       const u = new URL(ref.url);
@@ -206,11 +354,9 @@ export function runQualityAndSafetyAudit(
       : 'Missing valid HTTPS source citation.',
   });
   if (!hasReliableSource) {
-    score -= 35;
     blockingIssues.push('No valid HTTPS official or reputable source reference attached.');
   }
 
-  // 2. Date & freshness check
   const refDateRaw = draft.sourcePublishedAt || validSources[0]?.publishedAt || '';
   const refMs = Date.parse(refDateRaw);
   const ageDays = Number.isFinite(refMs) ? (Date.now() - refMs) / (1000 * 60 * 60 * 24) : 999;
@@ -224,11 +370,11 @@ export function runQualityAndSafetyAudit(
       : 'Source publication date could not be verified.',
   });
   if (!dateOk) {
-    score -= 15;
     warnings.push('Source date is older than 12 months or missing exact timestamp.');
   }
+  const pillarResearch = (hasReliableSource ? 12 : 0) + (dateOk ? 3 : 0);
 
-  // 3. Duplicate content check
+  // 2. Duplicate & Originality Check + Practical Value (Pillar 4: max 15)
   const dup = findClosestDuplicate(draft.title, null, store, draft.id);
   const duplicateOk = dup.similarityScore < 0.65;
   checks.push({
@@ -240,14 +386,81 @@ export function runQualityAndSafetyAudit(
       : 'No overlapping existing FinovaX articles detected.',
   });
   if (!duplicateOk) {
-    score -= 30;
     blockingIssues.push(`Too similar to existing article "${dup.duplicateOfTitle}".`);
   } else if (dup.similarityScore >= 0.45) {
-    score -= 8;
     warnings.push(`Moderate topic overlap (${(dup.similarityScore * 100).toFixed(0)}%) with "${dup.duplicateOfTitle}".`);
   }
 
-  // 4. Prohibited advice / misleading financial claims check
+  const wordCount = draft.bodyMarkdown.trim().split(/\s+/).filter(Boolean).length;
+  const hasBulletList = /^\s*[-*]\s+/m.test(draft.bodyMarkdown);
+  const hasTable = /\|.+\|\s*\n\s*\|[\s:-]+\|/m.test(draft.bodyMarkdown);
+  const hasIllustrativeExample = /\b(illustrative example|hypothetical example|for example|suppose a|step-by-step)\b/i.test(
+    draft.bodyMarkdown
+  );
+  const practicalityPoints = wordCount >= 380 && (hasBulletList || hasTable || hasIllustrativeExample) ? 5 : hasBulletList ? 3 : 1;
+  const dupPoints = !duplicateOk ? 0 : dup.similarityScore >= 0.45 ? 6 : 10;
+  const pillarOriginality = dupPoints + practicalityPoints;
+
+  // 3. SEO Optimization, Heading Hierarchy & Keyword Stuffing (Pillar 3: max 15)
+  const headingAudit = extractMarkdownHeadingOutline(draft.title, draft.bodyMarkdown);
+  const stuffingAudit = detectKeywordStuffing(draft.bodyMarkdown, draft.keywords);
+  const seoTitleOk = draft.seoTitle.trim().length >= 20 && draft.seoTitle.trim().length <= 120;
+  const seoDescOk = draft.seoDescription.trim().length >= 60 && draft.seoDescription.trim().length <= 320;
+  const seoPassed = seoTitleOk && seoDescOk && headingAudit.isValid && !stuffingAudit.isStuffed;
+
+  checks.push({
+    id: 'seo-optimization',
+    label: 'SEO Metadata, Heading Outline & Keyword Hygiene',
+    passed: seoPassed,
+    detail: `Title ${draft.seoTitle.trim().length}c, Meta ${draft.seoDescription.trim().length}c, H2s: ${headingAudit.h2Count}, H3s: ${headingAudit.h3Count}, ${stuffingAudit.detail}`,
+  });
+  if (stuffingAudit.isStuffed) {
+    blockingIssues.push(stuffingAudit.detail);
+  }
+  if (!headingAudit.isValid) {
+    warnings.push(...headingAudit.issues);
+  }
+  if (!seoTitleOk || !seoDescOk) {
+    warnings.push('SEO title (20-120 chars) or meta description (60-320 chars) length needs refinement.');
+  }
+
+  const pillarSeo =
+    (seoTitleOk ? 4 : 1) +
+    (seoDescOk ? 4 : 1) +
+    (headingAudit.isValid ? 4 : 1) +
+    (!stuffingAudit.isStuffed ? 3 : 0);
+
+  // 4. Search Intent & Topical Relevance (Pillar 2: max 15)
+  const takeawayCount = draft.keyTakeaways?.length || 0;
+  const hasGoodExcerpt = draft.excerpt.trim().length >= 25;
+  const pillarIntent =
+    (hasGoodExcerpt ? 5 : 2) +
+    (headingAudit.h2Count >= 2 ? 5 : headingAudit.h2Count === 1 ? 3 : 1) +
+    (takeawayCount >= 3 ? 5 : takeawayCount >= 1 ? 3 : 0);
+
+  // 5. Readability & Structure (Pillar 5: max 15)
+  const depthPoints = wordCount >= 380 ? 10 : wordCount >= 220 ? 3 : 1;
+  const structureFormatPoints = headingAudit.h2Count >= 1 && (hasBulletList || headingAudit.h3Count >= 1) ? 5 : 2;
+  const pillarReadability = depthPoints + structureFormatPoints;
+
+  const hasStructure =
+    wordCount >= 380 &&
+    headingAudit.h2Count >= 1 &&
+    (draft.faqs?.length || 0) >= 2 &&
+    takeawayCount >= 3 &&
+    seoTitleOk &&
+    seoDescOk;
+  checks.push({
+    id: 'educational-depth',
+    label: 'Originality, Structure & SEO Completeness',
+    passed: hasStructure,
+    detail: `${wordCount} words, ${draft.faqs?.length || 0} FAQs, ${takeawayCount} takeaways, SEO meta length ${draft.seoDescription.length} chars.`,
+  });
+  if (!hasStructure) {
+    warnings.push('Article structure, word count (<380 words), FAQs, or SEO meta tags need enrichment.');
+  }
+
+  // 6. Financial Advice, Trustworthiness & Unsupported Claims (Pillar 6: max 15)
   const matchedAdviceIssues: string[] = [];
   for (const rule of PROHIBITED_ADVICE_PATTERNS) {
     if (rule.pattern.test(combinedText)) {
@@ -264,31 +477,28 @@ export function runQualityAndSafetyAudit(
       : matchedAdviceIssues.join(' '),
   });
   if (!complianceOk) {
-    score -= 40;
     blockingIssues.push(...matchedAdviceIssues);
   }
 
-  // 5. Educational depth & SEO structure check
-  const wordCount = draft.bodyMarkdown.trim().split(/\s+/).filter(Boolean).length;
-  const hasStructure =
-    wordCount >= 380 &&
-    /^##\s+/m.test(draft.bodyMarkdown) &&
-    (draft.faqs?.length || 0) >= 2 &&
-    (draft.keyTakeaways?.length || 0) >= 3 &&
-    draft.seoTitle.length >= 20 &&
-    draft.seoDescription.length >= 60;
+  const matchedClaimIssues: string[] = [];
+  for (const rule of UNSUPPORTED_CLAIM_PATTERNS) {
+    if (rule.pattern.test(combinedText)) {
+      matchedClaimIssues.push(rule.reason);
+    }
+  }
+  const ratesSafe = matchedClaimIssues.length === 0;
   checks.push({
-    id: 'educational-depth',
-    label: 'Originality, Structure & SEO Completeness',
-    passed: hasStructure,
-    detail: `${wordCount} words, ${draft.faqs?.length || 0} FAQs, ${draft.keyTakeaways?.length || 0} takeaways, SEO meta length ${draft.seoDescription.length} chars.`,
+    id: 'no-fabricated-rates',
+    label: 'Unsupported Lender Rate / Demo Label Check',
+    passed: ratesSafe,
+    detail: ratesSafe
+      ? 'No placeholder lender names or unsupported live rate quotes detected.'
+      : matchedClaimIssues.join(' '),
   });
-  if (!hasStructure) {
-    score -= 18;
-    warnings.push('Article structure, word count (<380 words), FAQs, or SEO meta tags need enrichment.');
+  if (!ratesSafe) {
+    blockingIssues.push(...matchedClaimIssues);
   }
 
-  // 6. Educational disclaimer presence check
   const hasEducationalCaveat =
     /\b(educational|confirm.*directly|licensed lender|licensed provider|not financial advice|not legal or tax advice)\b/i.test(
       combinedText
@@ -302,28 +512,37 @@ export function runQualityAndSafetyAudit(
       : 'Missing explicit consumer verification / educational disclaimer reminder.',
   });
   if (!hasEducationalCaveat) {
-    score -= 10;
     warnings.push('Add a clear educational disclaimer and direct-provider verification reminder.');
   }
 
-  // 7. Unsupported commercial rate / specific lender quote guard
-  const mentionsFakeLenderRate =
-    /\b(lender a|lender b|acme bank|sample lender|verified apr of \d+\.\d+%)\b/i.test(combinedText);
-  const ratesSafe = !mentionsFakeLenderRate;
-  checks.push({
-    id: 'no-fabricated-rates',
-    label: 'Unsupported Lender Rate / Demo Label Check',
-    passed: ratesSafe,
-    detail: ratesSafe
-      ? 'No placeholder lender names or unsupported live rate quotes detected.'
-      : 'Detected placeholder lender name or unverified rate label.',
-  });
-  if (!ratesSafe) {
-    score -= 35;
-    blockingIssues.push('Detected placeholder lender text or unverified rate claim.');
-  }
+  const pillarSafety = (complianceOk ? 7 : 0) + (ratesSafe ? 4 : 0) + (hasEducationalCaveat ? 4 : 0);
 
-  const finalScore = Math.max(0, Math.min(100, score));
+  // 7. Completeness & Citations (Pillar 7: max 10)
+  const faqCount = draft.faqs?.length || 0;
+  if (faqCount < 2) {
+    warnings.push('Add at least 2 consumer FAQs based on real search intent.');
+  }
+  const pillarCompleteness =
+    (faqCount >= 2 ? 5 : faqCount === 1 ? 2 : 0) +
+    (hasReliableSource ? (wordCount >= 380 ? 5 : 3) : 0);
+
+  const pillarScores = [
+    { id: 'research-accuracy', label: 'Research Accuracy & Source Reliability', score: pillarResearch, maxScore: 15 },
+    { id: 'search-intent', label: 'Search Intent & Topical Relevance', score: pillarIntent, maxScore: 15 },
+    { id: 'seo-optimization', label: 'SEO Optimization & Heading Outline', score: pillarSeo, maxScore: 15 },
+    { id: 'originality-usefulness', label: 'Originality & Consumer Usefulness', score: pillarOriginality, maxScore: 15 },
+    { id: 'readability-structure', label: 'Readability & Structure', score: pillarReadability, maxScore: 15 },
+    { id: 'financial-safety', label: 'Financial Accuracy & Trustworthiness', score: pillarSafety, maxScore: 15 },
+    { id: 'completeness-citations', label: 'Completeness & Citations', score: pillarCompleteness, maxScore: 10 },
+  ];
+
+  const rawSum = pillarScores.reduce((acc, p) => acc + p.score, 0);
+  // If blocking compliance/citation issues exist, cap score strictly below the publishing floor
+  const finalScore =
+    blockingIssues.length > 0
+      ? Math.min(minQualityScore - 15, Math.max(0, Math.round(rawSum)))
+      : Math.max(0, Math.min(100, Math.round(rawSum)));
+
   const isHighRisk = HIGH_RISK_TOPICS_PATTERN.test(combinedText) || blockingIssues.length > 0;
   const riskLevel: QualityCheckResult['riskLevel'] =
     blockingIssues.length > 0 || isHighRisk
@@ -346,7 +565,9 @@ export function runQualityAndSafetyAudit(
         : `Passed all ${checks.filter((c) => c.passed).length}/${checks.length} quality & compliance checks (${finalScore}/100).`
       : `Held for review (${finalScore}/100): ${blockingIssues[0] || warnings[0] || 'Needs editorial review.'}`,
     checks,
+    pillarScores,
     warnings,
     blockingIssues,
   };
 }
+

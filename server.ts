@@ -25,6 +25,7 @@ interface RouteMeta {
   description: string;
   robots: string;
   status: number;
+  ogImage?: string;
 }
 
 const PUBLIC_ROUTE_META: Record<string, { title: string; description: string }> = {
@@ -159,6 +160,9 @@ function getRouteMeta(pathname: string): RouteMeta {
         description: dynamicArticle.seoDescription || dynamicArticle.excerpt,
         robots: 'index, follow',
         status: 200,
+        ogImage: dynamicArticle.imagePath?.startsWith('/')
+          ? dynamicArticle.imagePath
+          : undefined,
       };
     }
   }
@@ -182,11 +186,22 @@ function resolveRequestOrigin(req: express.Request): string {
   return `${proto}://${host}`;
 }
 
-function injectHeadMetadata(html: string, routeMeta: RouteMeta, canonicalUrl: string): string {
+const DEFAULT_OG_IMAGE_PATH = '/assets/aistudio/eacc445c-c5be-4824-9327-266e1c875ba3_6e6f845d.png';
+
+function injectHeadMetadata(
+  html: string,
+  routeMeta: RouteMeta,
+  canonicalUrl: string,
+  origin: string
+): string {
   const safeTitle = escapeHtmlAttr(routeMeta.title);
   const safeDesc = escapeHtmlAttr(routeMeta.description);
   const safeRobots = escapeHtmlAttr(routeMeta.robots);
   const safeUrl = escapeHtmlAttr(canonicalUrl);
+  const imagePath = routeMeta.ogImage || DEFAULT_OG_IMAGE_PATH;
+  const safeOgImage = escapeHtmlAttr(
+    imagePath.startsWith('http') ? imagePath : `${origin}${imagePath}`
+  );
 
   let updated = html;
   updated = updated.replace(/<title>[\s\S]*?<\/title>/i, `<title>${safeTitle}</title>`);
@@ -222,6 +237,10 @@ function injectHeadMetadata(html: string, routeMeta: RouteMeta, canonicalUrl: st
     `<meta property="og:description" content="${safeDesc}" />`
   );
   updated = updated.replace(
+    /<meta\s+property="og:image"\s+content="[^"]*"\s*\/?>/i,
+    `<meta property="og:image" content="${safeOgImage}" />`
+  );
+  updated = updated.replace(
     /<meta\s+name="twitter:title"\s+content="[^"]*"\s*\/?>/i,
     `<meta name="twitter:title" content="${safeTitle}" />`
   );
@@ -229,6 +248,17 @@ function injectHeadMetadata(html: string, routeMeta: RouteMeta, canonicalUrl: st
     /<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/?>/i,
     `<meta name="twitter:description" content="${safeDesc}" />`
   );
+  if (/<meta\s+name="twitter:image"\s+content="[^"]*"\s*\/?>/i.test(updated)) {
+    updated = updated.replace(
+      /<meta\s+name="twitter:image"\s+content="[^"]*"\s*\/?>/i,
+      `<meta name="twitter:image" content="${safeOgImage}" />`
+    );
+  } else {
+    updated = updated.replace(
+      /<\/head>/i,
+      `  <meta name="twitter:image" content="${safeOgImage}" />\n  </head>`
+    );
+  }
 
   return updated;
 }
@@ -375,10 +405,20 @@ async function startServer() {
 
   app.get('/sitemap.xml', (req, res) => {
     const origin = resolveRequestOrigin(req);
-    const dynamicBlogPaths = getPublishedAutopilotArticles().map((a) => `/blog/${a.slug}`);
+    const publishedArticles = getPublishedAutopilotArticles();
+    const articleLastModMap = new Map<string, string>();
+    for (const article of publishedArticles) {
+      const isoDate = (article.updatedAt || article.publishedAt || '').slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(isoDate)) {
+        articleLastModMap.set(`/blog/${article.slug}`, isoDate);
+      }
+    }
+    const dynamicBlogPaths = publishedArticles.map((a) => `/blog/${a.slug}`);
     const allPaths = Array.from(new Set([...Object.keys(PUBLIC_ROUTE_META), ...dynamicBlogPaths]));
+    const staticLastMod = '2026-12-17';
     const urls = allPaths.map((routePath) => {
       const loc = routePath === '/' ? `${origin}/` : `${origin}${routePath}`;
+      const lastmod = articleLastModMap.get(routePath) || staticLastMod;
       const priority =
         routePath === '/'
           ? '1.0'
@@ -391,6 +431,7 @@ async function startServer() {
       return [
         '  <url>',
         `    <loc>${escapeHtmlAttr(loc)}</loc>`,
+        `    <lastmod>${lastmod}</lastmod>`,
         `    <changefreq>${changefreq}</changefreq>`,
         `    <priority>${priority}</priority>`,
         '  </url>',
@@ -460,7 +501,7 @@ async function startServer() {
       if (viteServer) {
         html = await viteServer.transformIndexHtml(req.originalUrl, html);
       }
-      html = injectHeadMetadata(html, routeMeta, canonicalUrl);
+      html = injectHeadMetadata(html, routeMeta, canonicalUrl, origin);
 
       if (normalizedPath === '/admin' || normalizedPath === '/owner') {
         res.setHeader('X-Robots-Tag', 'noindex, nofollow');

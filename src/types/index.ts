@@ -98,6 +98,9 @@ export interface BlogArticle {
   readTime: string;
   authorName: string;
   authorRole: string;
+  reviewerName?: string;
+  reviewerRole?: string;
+  lastReviewedAt?: string;
   excerpt: string;
   imagePath?: string;
   imageAlt?: string;
@@ -107,6 +110,11 @@ export interface BlogArticle {
   keyTakeaways: string[];
   faqs: CategoryFaq[];
   bodyMarkdown?: string;
+  internalLinks?: {
+    label: string;
+    targetPath: string;
+    reason: string;
+  }[];
   sourceReferences?: {
     title: string;
     publisher: string;
@@ -114,6 +122,19 @@ export interface BlogArticle {
     publishedAt: string;
   }[];
   offerMeta?: ArticleOfferMeta | null;
+  canonicalPath?: string;
+  tags?: string[];
+  keywords?: string[];
+  seoMetadata?: {
+    searchIntent?: string;
+    primaryKeyword?: string;
+    secondaryKeywords?: string[];
+    semanticTerms?: string[];
+    canonicalPath?: string;
+    faqSchemaEligible?: boolean;
+    articleSchemaEligible?: boolean;
+    imageRecommendation?: string | null;
+  };
   publishedAt?: string | null;
   updatedAt?: string;
 }

@@ -69,7 +69,7 @@ export function HomePage({
             >
               <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#151F30] border border-[#263449] text-xs font-semibold text-[#10B981] w-fit">
                 <TrendingUp className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>The Future of Financial Growth. Automate. Monetize. Grow.</span>
+                <span>U.S. Financial Education &amp; Transparent Comparisons</span>
               </div>
 
               <h1 className="font-display text-4xl sm:text-5xl lg:text-6xl font-extrabold text-white tracking-tight leading-[1.08] text-balance">
@@ -117,10 +117,11 @@ export function HomePage({
             >
               <div className="relative h-72 sm:h-96 lg:h-[420px] rounded-2xl overflow-hidden bg-[#151F30] border border-[#263449] shadow-[0_24px_60px_rgba(0,0,0,0.5)]">
                 <img
-                  src="/src/assets/images/hero_us_fintech_1797005942471.jpg"
+                  src="/assets/images/hero_us_fintech_1797005942471.jpg"
                   alt="Modern U.S. financial planning workspace overlooking a skyline"
                   width={1200}
                   height={900}
+                  fetchPriority="high"
                   referrerPolicy="no-referrer"
                   decoding="async"
                   className="w-full h-full object-cover"

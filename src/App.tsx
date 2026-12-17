@@ -121,8 +121,12 @@ export default function App() {
   }, [currentPage]);
 
   useEffect(() => {
+    const slug = getArticleSlugFromPage(currentPage);
+    if (slug && isLoadingAutopilotArticles) {
+      return;
+    }
     applySeoTags(currentPage, publishedAutopilotArticles);
-  }, [currentPage, publishedAutopilotArticles]);
+  }, [currentPage, publishedAutopilotArticles, isLoadingAutopilotArticles]);
 
   useEffect(() => {
     const handleLocationChange = () => {
@@ -340,7 +344,7 @@ export default function App() {
           <LegalPage
             title="Privacy Policy"
             subtitle="Educational privacy practices, inquiry data handling, cookie disclosures, and data protection standards for FinovaX."
-            updatedLabel="FinovaX Policy · Developed by Wajid Hussain"
+            updatedLabel="Last Updated: December 17, 2026 · FinovaX Policy (Developed by Wajid Hussain)"
             sections={PRIVACY_POLICY_SECTIONS}
             currentSlug="privacy"
             onNavigate={navigate}
@@ -351,7 +355,7 @@ export default function App() {
           <LegalPage
             title="Terms and Conditions"
             subtitle="Educational terms governing the use of FinovaX and mandatory provider term verification."
-            updatedLabel="FinovaX Terms · U.S. Educational Resource"
+            updatedLabel="Last Updated: December 17, 2026 · U.S. Educational Resource"
             sections={TERMS_CONDITIONS_SECTIONS}
             currentSlug="terms"
             onNavigate={navigate}
@@ -362,7 +366,7 @@ export default function App() {
           <LegalPage
             title="Financial Disclaimer"
             subtitle="Important clarification distinguishing general consumer financial education from personalized financial, legal, or tax advice."
-            updatedLabel="FinovaX Legal Notice · Educational Use Only"
+            updatedLabel="Last Updated: December 17, 2026 · Educational Use Only"
             sections={DISCLAIMER_SECTIONS}
             currentSlug="disclaimer"
             onNavigate={navigate}
@@ -373,7 +377,7 @@ export default function App() {
           <LegalPage
             title="Affiliate Disclosure"
             subtitle="Clear explanation of our editorial independence and FTC-aligned disclosure standards."
-            updatedLabel="FTC Transparency Notice · FinovaX"
+            updatedLabel="Last Updated: December 17, 2026 · FTC Transparency Notice"
             sections={AFFILIATE_DISCLOSURE_SECTIONS}
             currentSlug="affiliate-disclosure"
             onNavigate={navigate}
@@ -384,7 +388,7 @@ export default function App() {
           <LegalPage
             title="Editorial Policy"
             subtitle="How FinovaX researches, fact-checks, and maintains independent U.S. personal finance education."
-            updatedLabel="Editorial Standards · FinovaX Research Desk"
+            updatedLabel="Last Updated: December 17, 2026 · FinovaX Research Desk"
             sections={EDITORIAL_POLICY_SECTIONS}
             currentSlug="editorial-policy"
             onNavigate={navigate}
@@ -395,7 +399,7 @@ export default function App() {
           <LegalPage
             title="Financial Content Policy"
             subtitle="Consumer-protection rules governing YMYL accuracy, fee transparency, and advertising separation across FinovaX."
-            updatedLabel="Content Integrity Standards · FinovaX"
+            updatedLabel="Last Updated: December 17, 2026 · Content Integrity Standards"
             sections={FINANCIAL_CONTENT_POLICY_SECTIONS}
             currentSlug="financial-content-policy"
             onNavigate={navigate}

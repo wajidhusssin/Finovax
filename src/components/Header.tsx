@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useRef, useState } from 'react';
-import { ArrowRight, ChevronDown, Menu, Search, X } from 'lucide-react';
+import { ArrowRight, ChevronDown, Lock, Menu, Search, X } from 'lucide-react';
 import { PRODUCT_CATEGORIES } from '../data/categories';
 import { PageSlug } from '../types';
 import { getPathForPage } from '../utils/router';
@@ -182,7 +182,7 @@ export function Header({
         </div>
       </div>
 
-      <div className="max-w-[1200px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
+      <div className="max-w-[1200px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4 lg:gap-5">
         {/* Zone 1: Single-line Brand Wordmark */}
         <a
           href={getPathForPage('home')}
@@ -198,7 +198,7 @@ export function Header({
         {/* Zone 2: Concise single-line navigation links */}
         <nav
           aria-label="Primary Navigation"
-          className="hidden lg:flex items-center gap-6 text-sm font-medium text-[#94A3B8]"
+          className="hidden lg:flex items-center gap-4 xl:gap-6 text-sm font-medium text-[#94A3B8]"
         >
           <div className="relative" ref={dropdownRef}>
             <button
@@ -323,9 +323,21 @@ export function Header({
           </a>
         </nav>
 
-        {/* Zone 3: Theme Toggle + 1 Primary Action + Mobile Drawer Toggle */}
-        <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+        {/* Zone 3: Theme Toggle + Admin Login + Compare Action + Mobile Drawer Toggle */}
+        <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
           <ThemeToggleButton theme={theme} onToggle={onToggleTheme} />
+
+          <a
+            href={getPathForPage('admin')}
+            onClick={(e) => {
+              e.preventDefault();
+              handleLinkClick('admin');
+            }}
+            className="hidden md:inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold text-[#34D399] border border-[#10B981]/50 bg-transparent hover:bg-[#10B981]/15 hover:border-[#10B981] hover:text-white rounded-xl transition-colors whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#10B981]"
+          >
+            <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>Admin Login</span>
+          </a>
 
           <button
             type="button"
@@ -573,16 +585,30 @@ export function Header({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                onCompareClick();
-              }}
-              className="w-full py-3 px-4 rounded-xl bg-[#10B981] hover:bg-[#059669] text-white text-sm font-semibold transition-colors cursor-pointer"
-            >
-              Compare Financial Products
-            </button>
+            <div className="space-y-2.5">
+              <a
+                href={getPathForPage('admin')}
+                onClick={(e) => {
+                  e.preventDefault();
+                  handleLinkClick('admin');
+                }}
+                className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border border-[#10B981]/50 bg-transparent hover:bg-[#10B981]/15 hover:border-[#10B981] text-[#34D399] hover:text-white text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#10B981]"
+              >
+                <Lock className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Admin Login</span>
+              </a>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onCompareClick();
+                }}
+                className="w-full py-3 px-4 rounded-xl bg-[#10B981] hover:bg-[#059669] text-white text-sm font-semibold transition-colors cursor-pointer"
+              >
+                Compare Financial Products
+              </button>
+            </div>
           </div>
         </div>
       )}

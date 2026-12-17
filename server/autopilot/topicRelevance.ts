@@ -3,6 +3,8 @@ import {
   VALID_FINANCIAL_CATEGORIES,
 } from './types.ts';
 
+export type TopicFreshnessStatus = 'fresh' | 'aging' | 'stale' | 'unknown';
+
 export interface TopicRelevanceEvaluation {
   relevanceScore: number; // 0 to 100
   isRelevant: boolean;
@@ -11,9 +13,13 @@ export interface TopicRelevanceEvaluation {
   sourceReliabilityTier: 'official-gov' | 'reputable-us-media';
   detectedSignals: string[];
   isDisqualified: boolean;
+  freshnessStatus: TopicFreshnessStatus;
+  freshnessDays: number | null;
+  researchNotes: string;
 }
 
 export const MINIMUM_CONSUMER_RELEVANCE_SCORE = 65;
+export const MAX_TOPIC_FRESHNESS_DAYS = 365;
 
 interface DisqualificationRule {
   id: string;
@@ -87,6 +93,18 @@ const DISQUALIFICATION_RULES: DisqualificationRule[] = [
     pattern:
       /\b(children['’]s privacy law|turning its gemini service on by default for children|family dollar stores in price transparency|hims and hers engaged in deceptive and unlawful privacy practices|dollar general charged consumers more than advertised)\b/i,
     reason: 'General retail store shelf pricing or non-financial tech privacy dispute without credit, loan, or banking relevance',
+  },
+  {
+    id: 'generic-corporate-pr-and-earnings',
+    pattern:
+      /\b(q[1-4]\s+20\d{2}\s+(?:financial\s+results|earnings\s+release)|quarterly\s+(?:earnings|financial\s+results)\s+(?:conference\s+call|release)|declares\s+quarterly\s+(?:cash\s+)?dividend|announces?\s+(?:appointment|promotion)\s+of\s+[a-z\s]+\s+as\s+(?:chief|svp|vp|evp|president|director)|rings?\s+the\s+(?:opening|closing)\s+bell|sponsored\s+content|partner\s+spotlight\s+press\s+release)\b/i,
+    reason: 'Generic corporate earnings, executive personnel PR announcement, or promotional press release without consumer educational value',
+  },
+  {
+    id: 'unrelated-ip-or-civil-litigation',
+    pattern:
+      /\b(patent\s+infringement\s+lawsuit|copyright\s+infringement\s+claim|trademark\s+opposition\s+proceeding|employment\s+discrimination\s+settlement\s+with\s+non-financial)\b/i,
+    reason: 'Unrelated intellectual property or civil litigation notice without US consumer financial relevance',
   },
 ];
 
@@ -255,17 +273,49 @@ export function determineSourceReliabilityTier(
     urlLower.includes('sec.gov') ||
     urlLower.includes('ncua.gov') ||
     urlLower.includes('treasury.gov') ||
+    urlLower.includes('fhfa.gov') ||
+    urlLower.includes('sba.gov') ||
+    urlLower.includes('hud.gov') ||
+    urlLower.includes('occ.gov') ||
+    urlLower.includes('irs.gov') ||
+    urlLower.includes('finra.org') ||
+    urlLower.includes('investor.gov') ||
     orgLower.includes('cfpb') ||
+    orgLower.includes('consumer financial protection bureau') ||
     orgLower.includes('federal reserve') ||
     orgLower.includes('fdic') ||
     orgLower.includes('ftc') ||
     orgLower.includes('treasury') ||
-    orgLower.includes('ncua')
+    orgLower.includes('ncua') ||
+    orgLower.includes('fhfa') ||
+    orgLower.includes('small business administration') ||
+    orgLower.includes('naic')
   ) {
     return 'official-gov';
   }
 
   return 'reputable-us-media';
+}
+
+export function evaluateTopicFreshness(
+  publishedAt?: string | null,
+  nowMs: number = Date.now()
+): { freshnessStatus: TopicFreshnessStatus; freshnessDays: number | null } {
+  if (!publishedAt || !String(publishedAt).trim()) {
+    return { freshnessStatus: 'unknown', freshnessDays: null };
+  }
+  const ms = Date.parse(String(publishedAt).trim());
+  if (!Number.isFinite(ms)) {
+    return { freshnessStatus: 'unknown', freshnessDays: null };
+  }
+  const ageDays = Math.max(0, Math.round((nowMs - ms) / (1000 * 60 * 60 * 24)));
+  if (ageDays > MAX_TOPIC_FRESHNESS_DAYS) {
+    return { freshnessStatus: 'stale', freshnessDays: ageDays };
+  }
+  if (ageDays > 90) {
+    return { freshnessStatus: 'aging', freshnessDays: ageDays };
+  }
+  return { freshnessStatus: 'fresh', freshnessDays: ageDays };
 }
 
 function findBestCategoryMatch(head: string, snip: string): FinancialCategoryLabel | null {
@@ -316,7 +366,8 @@ export function evaluateTopicRelevance(
   snippet: string,
   sourceOrg: string,
   sourceUrl: string,
-  explicitTrustTier?: 'official-gov' | 'reputable-us-media'
+  explicitTrustTier?: 'official-gov' | 'reputable-us-media',
+  publishedAt?: string | null
 ): TopicRelevanceEvaluation {
   const head = headline.trim();
   const snip = snippet.trim();
@@ -328,6 +379,27 @@ export function evaluateTopicRelevance(
     sourceUrl,
     explicitTrustTier
   );
+  const { freshnessStatus, freshnessDays } = evaluateTopicFreshness(publishedAt);
+
+  // Reject low-trust wire services directly
+  const urlLower = sourceUrl.toLowerCase();
+  if (
+    /\b(prnewswire\.com|globenewswire\.com|businesswire\.com|accesswire\.com)\b/i.test(urlLower)
+  ) {
+    const bestMatch = findBestCategoryMatch(head, snip) || 'Personal Loans';
+    return {
+      relevanceScore: 0,
+      isRelevant: false,
+      rejectionReason: 'Generic corporate PR wire release without independent regulatory or consumer editorial authority',
+      matchedCategory: bestMatch,
+      sourceReliabilityTier,
+      detectedSignals: ['disqualified: pr-wire'],
+      isDisqualified: true,
+      freshnessStatus,
+      freshnessDays,
+      researchNotes: `Screened out: commercial PR wire source (${sourceOrg}).`,
+    };
+  }
 
   // 1. Strict Disqualification Check
   for (const rule of DISQUALIFICATION_RULES) {
@@ -341,8 +413,29 @@ export function evaluateTopicRelevance(
         sourceReliabilityTier,
         detectedSignals: ['disqualified: ' + rule.id],
         isDisqualified: true,
+        freshnessStatus,
+        freshnessDays,
+        researchNotes: `Disqualified (${rule.id}): ${rule.reason}`,
       };
     }
+  }
+
+  // 1b. Outdated source check (>365 days old)
+  if (freshnessStatus === 'stale') {
+    const bestMatch = findBestCategoryMatch(head, snip) || 'Personal Loans';
+    const ageNote = `${freshnessDays} days old`;
+    return {
+      relevanceScore: 25,
+      isRelevant: false,
+      rejectionReason: `Outdated topic source (${ageNote}; exceeds ${MAX_TOPIC_FRESHNESS_DAYS}-day consumer freshness policy)`,
+      matchedCategory: bestMatch,
+      sourceReliabilityTier,
+      detectedSignals: ['stale-source'],
+      isDisqualified: false,
+      freshnessStatus,
+      freshnessDays,
+      researchNotes: `Category candidate: ${bestMatch}. Rejected due to stale source publication date (${ageNote}).`,
+    };
   }
 
   // 2. Multi-Signal Category Scoring
@@ -395,7 +488,7 @@ export function evaluateTopicRelevance(
   }
   impactScore = Math.min(36, impactScore);
 
-  // 4. Source Reliability Authority Bonus
+  // 4. Source Reliability & Freshness Authority Adjustment
   let authorityBonus = 0;
   if (sourceReliabilityTier === 'official-gov') {
     authorityBonus = 10;
@@ -404,19 +497,28 @@ export function evaluateTopicRelevance(
     authorityBonus = 5;
   }
 
+  let freshnessAdjustment = 0;
+  if (freshnessStatus === 'fresh') {
+    freshnessAdjustment = 4;
+    detectedSignals.push(`freshness: ${freshnessDays ?? 0}d`);
+  } else if (freshnessStatus === 'aging') {
+    freshnessAdjustment = -4;
+    detectedSignals.push(`aging: ${freshnessDays ?? '?'}d`);
+  }
+
   // 5. Calculate Final Score (0 - 100)
   // Must demonstrate genuine consumer borrowing, credit, savings, or insurance impact
   let totalScore = 0;
 
   if (categoryScore >= 35) {
     // Clear category match
-    totalScore = categoryScore + impactScore + authorityBonus;
+    totalScore = categoryScore + impactScore + authorityBonus + freshnessAdjustment;
   } else if (categoryScore >= 20 && impactScore >= 12) {
     // Moderate category match with explicit consumer impact signal
-    totalScore = categoryScore + impactScore + authorityBonus;
+    totalScore = categoryScore + impactScore + authorityBonus + freshnessAdjustment;
   } else if (impactScore >= 24 && hasHeadlineMatch) {
     // High consumer protection/rates signals with at least some headline indicator
-    totalScore = 40 + impactScore + authorityBonus;
+    totalScore = 40 + impactScore + authorityBonus + freshnessAdjustment;
   } else {
     // Lacks consumer financial substance or only has weak tangential mentions
     totalScore = categoryScore + impactScore;
@@ -435,6 +537,14 @@ export function evaluateTopicRelevance(
     }
   }
 
+  const signalSummary =
+    detectedSignals.filter((s) => s.startsWith('signal: ')).map((s) => s.replace('signal: ', '')).join(', ') ||
+    'General category alignment';
+  const ageText = freshnessDays !== null ? `${freshnessDays}d old (${freshnessStatus})` : 'date unverified';
+  const researchNotes = isRelevant
+    ? `Verified ${sourceReliabilityTier} source (${sourceOrg}; ${ageText}). Focus: ${matchedCategory}. Consumer impact signals: ${signalSummary}. Verify primary official terms and avoid ungrounded rate/approval claims.`
+    : `Screened out (${finalScore}/100; ${ageText}): ${rejectionReason}`;
+
   return {
     relevanceScore: finalScore,
     isRelevant,
@@ -443,6 +553,9 @@ export function evaluateTopicRelevance(
     sourceReliabilityTier,
     detectedSignals,
     isDisqualified: false,
+    freshnessStatus,
+    freshnessDays,
+    researchNotes,
   };
 }
 

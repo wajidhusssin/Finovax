@@ -69,6 +69,9 @@ export interface ResearchQueueItem {
   rejectionReason?: string | null;
   sourceReliabilityTier?: 'official-gov' | 'reputable-us-media';
   isConsumerRelevant?: boolean;
+  freshnessStatus?: 'fresh' | 'aging' | 'stale' | 'unknown';
+  freshnessDays?: number | null;
+  researchNotes?: string | null;
 }
 
 export interface SourceReference {
@@ -84,6 +87,13 @@ export interface InternalLinkSuggestion {
   reason: string;
 }
 
+export interface QualityPillarScore {
+  id: string;
+  label: string;
+  score: number;
+  maxScore: number;
+}
+
 export interface QualityCheckResult {
   overallScore: number;
   passed: boolean;
@@ -96,6 +106,7 @@ export interface QualityCheckResult {
     passed: boolean;
     detail: string;
   }[];
+  pillarScores?: QualityPillarScore[];
   warnings: string[];
   blockingIssues: string[];
 }
@@ -103,6 +114,29 @@ export interface QualityCheckResult {
 export interface AutopilotArticleFaq {
   question: string;
   answer: string;
+}
+
+export interface ArticleHeadingNode {
+  level: 'H1' | 'H2' | 'H3';
+  text: string;
+}
+
+export type ArticleSearchIntent =
+  | 'informational'
+  | 'commercial-investigation'
+  | 'comparison'
+  | 'transactional-education';
+
+export interface ArticleSeoMetadata {
+  searchIntent?: ArticleSearchIntent;
+  primaryKeyword?: string;
+  secondaryKeywords?: string[];
+  semanticTerms?: string[];
+  canonicalPath?: string;
+  headingOutline?: ArticleHeadingNode[];
+  faqSchemaEligible?: boolean;
+  articleSchemaEligible?: boolean;
+  imageRecommendation?: string | null;
 }
 
 export interface ArticleOfferMeta {
@@ -124,10 +158,13 @@ export interface AutopilotArticleDraft {
   researchItemId: string | null;
   firestoreArticleId: string | null;
   slug: string;
+  canonicalPath?: string;
   title: string;
   seoTitle: string;
   seoDescription: string;
   keywords: string[];
+  tags?: string[];
+  seoMetadata?: ArticleSeoMetadata;
   categoryLabel: FinancialCategoryLabel;
   categorySlug: FinancialCategorySlug;
   readTime: string;
@@ -147,6 +184,9 @@ export interface AutopilotArticleDraft {
   expiresAt?: string | null;
   sourcePublishedAt: string | null;
   sourceUrlHash?: string | null;
+  reviewerName?: string;
+  reviewerRole?: string;
+  lastReviewedAt?: string | null;
   createdAt: string;
   updatedAt: string;
   firestoreSyncedAt: string | null;
@@ -158,19 +198,26 @@ export interface PublicArticleRecord {
   id: string;
   sourceType: ArticleSourceType;
   slug: string;
+  canonicalPath?: string;
   title: string;
   seoTitle: string;
   seoDescription: string;
+  tags?: string[];
+  seoMetadata?: ArticleSeoMetadata;
   categoryLabel: FinancialCategoryLabel;
   categorySlug: FinancialCategorySlug;
   readTime: string;
   authorName: string;
   authorRole: string;
+  reviewerName?: string;
+  reviewerRole?: string;
+  lastReviewedAt?: string;
   excerpt: string;
   bodyMarkdown: string;
   keyTakeaways: string[];
   faqs: AutopilotArticleFaq[];
   sourceReferences: SourceReference[];
+  internalLinks?: InternalLinkSuggestion[];
   offerMeta?: ArticleOfferMeta | null;
   status: 'Published' | 'Expired';
   publishedAt: string;

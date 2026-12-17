@@ -58,6 +58,9 @@ export interface ResearchQueueItem {
   rejectionReason?: string | null;
   sourceReliabilityTier?: 'official-gov' | 'reputable-us-media';
   isConsumerRelevant?: boolean;
+  freshnessStatus?: 'fresh' | 'aging' | 'stale' | 'unknown';
+  freshnessDays?: number | null;
+  researchNotes?: string | null;
 }
 
 export interface SourceReference {
@@ -85,6 +88,12 @@ export interface QualityCheckResult {
     passed: boolean;
     detail: string;
   }[];
+  pillarScores?: {
+    id: string;
+    label: string;
+    score: number;
+    maxScore: number;
+  }[];
   warnings: string[];
   blockingIssues: string[];
 }
@@ -94,10 +103,13 @@ export interface AutopilotArticleDraft {
   researchItemId: string | null;
   firestoreArticleId: string | null;
   slug: string;
+  canonicalPath?: string;
   title: string;
   seoTitle: string;
   seoDescription: string;
   keywords: string[];
+  tags?: string[];
+  seoMetadata?: BlogArticle['seoMetadata'];
   categoryLabel: FinancialCategoryLabel;
   categorySlug: ProductCategorySlug;
   readTime: string;
@@ -434,19 +446,26 @@ export async function fetchPublicPublishedAutopilotArticles(): Promise<
         id: string;
         sourceType?: 'ai' | 'manual';
         slug: string;
+        canonicalPath?: string;
         title: string;
         seoTitle: string;
         seoDescription: string;
+        tags?: string[];
+        seoMetadata?: BlogArticle['seoMetadata'];
         categorySlug: ProductCategorySlug;
         categoryLabel: string;
         readTime: string;
         authorName: string;
         authorRole: string;
+        reviewerName?: string;
+        reviewerRole?: string;
+        lastReviewedAt?: string;
         excerpt: string;
         bodyMarkdown: string;
         keyTakeaways: string[];
         faqs: { question: string; answer: string }[];
         sourceReferences: SourceReference[];
+        internalLinks?: InternalLinkSuggestion[];
         offerMeta?: ArticleOfferMeta | null;
         publishedAt: string | null;
         expiresAt?: string | null;
@@ -462,14 +481,20 @@ export async function fetchPublicPublishedAutopilotArticles(): Promise<
         id: a.id,
         sourceType: a.sourceType,
         slug: a.slug,
+        canonicalPath: a.canonicalPath || `/blog/${a.slug}`,
         title: a.title,
         seoTitle: a.seoTitle || `${a.title} | FinovaX`,
         seoDescription: a.seoDescription || a.excerpt,
+        ...(a.tags ? { tags: a.tags } : {}),
+        ...(a.seoMetadata ? { seoMetadata: a.seoMetadata } : {}),
         categorySlug: a.categorySlug || 'general',
         categoryLabel: a.categoryLabel,
         readTime: a.readTime || '6 min read',
         authorName: a.authorName || 'FinovaX Editorial Research Team',
         authorRole: a.authorRole || 'Automated Research & Editorial Review Desk',
+        reviewerName: a.reviewerName || 'Wajid Hussain (FinovaX Editorial Compliance Review)',
+        reviewerRole: a.reviewerRole || 'YMYL Accuracy & FTC Disclosure Reviewer',
+        lastReviewedAt: a.lastReviewedAt || a.updatedAt || a.publishedAt || undefined,
         excerpt: a.excerpt,
         bodyMarkdown: a.bodyMarkdown,
         contentParagraphs: a.bodyMarkdown
@@ -479,6 +504,7 @@ export async function fetchPublicPublishedAutopilotArticles(): Promise<
         keyTakeaways: a.keyTakeaways || [],
         faqs: a.faqs || [],
         sourceReferences: a.sourceReferences || [],
+        ...(a.internalLinks ? { internalLinks: a.internalLinks } : {}),
         offerMeta: a.offerMeta ?? null,
         publishedAt: a.publishedAt,
         expiresAt: a.expiresAt ?? null,

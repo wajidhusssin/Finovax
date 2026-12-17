@@ -1,5 +1,7 @@
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import {
+  type ArticleSearchIntent,
+  type ArticleSeoMetadata,
   type AutopilotArticleDraft,
   type AutopilotStoreState,
   CATEGORY_LABEL_TO_SLUG,
@@ -10,9 +12,17 @@ import {
 import { computeSourceUrlHash } from './backendValidator.ts';
 import {
   buildInternalLinkSuggestions,
+  extractMarkdownHeadingOutline,
   runQualityAndSafetyAudit,
 } from './qualityGate.ts';
 import { EXISTING_PUBLIC_ARTICLES_SEED } from './store.ts';
+
+const VALID_SEARCH_INTENTS: ArticleSearchIntent[] = [
+  'informational',
+  'commercial-investigation',
+  'comparison',
+  'transactional-education',
+];
 
 export function isGeminiConfigured(): boolean {
   const key = process.env.GEMINI_API_KEY?.trim();
@@ -37,9 +47,25 @@ function buildSafeSlug(rawSlug: string, fallbackTitle: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
-    .slice(0, 110)
+    .slice(0, 90)
     .replace(/-+$/g, '');
   return base || `finovax-guide-${Date.now()}`;
+}
+
+function sanitizeStringList(raw: unknown, maxItems: number, maxLen = 64): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const entry of raw) {
+    const cleaned = String(entry ?? '').trim().slice(0, maxLen);
+    if (!cleaned) continue;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(cleaned);
+    if (out.length >= maxItems) break;
+  }
+  return out;
 }
 
 interface GeneratedArticlePayload {
@@ -47,13 +73,19 @@ interface GeneratedArticlePayload {
   slug: string;
   seoTitle: string;
   seoDescription: string;
+  searchIntent?: ArticleSearchIntent;
+  primaryKeyword?: string;
+  secondaryKeywords?: string[];
+  semanticTerms?: string[];
   keywords: string[];
+  tags?: string[];
   categoryLabel: string;
   readTime: string;
   excerpt: string;
   bodyMarkdown: string;
   keyTakeaways: string[];
   faqs: { question: string; answer: string }[];
+  imageRecommendation?: string;
 }
 
 export async function generateArticleFromResearchItem(
@@ -79,32 +111,43 @@ export async function generateArticleFromResearchItem(
       .map((d) => `- ${d.title} (/blog/${d.slug})`),
   ].join('\n');
 
-  const prompt = `You are the senior financial education editor for FinovaX, a U.S. personal finance education and comparison website.
+  const prompt = `You are the senior U.S. personal finance and SEO editor for FinovaX, an independent U.S. consumer financial education and comparison website.
 
 PRIMARY VERIFIED SOURCE ITEM:
 - Publisher / Agency: ${item.sourceOrg}
 - Source Feed: ${item.sourceName}
+- Source Reliability Tier: ${item.sourceReliabilityTier || 'official-gov'}
 - Headline: ${item.headline}
 - Published Date: ${item.publishedAt.slice(0, 10)}
+- Freshness Status: ${item.freshnessStatus || 'fresh'}${typeof item.freshnessDays === 'number' ? ` (${item.freshnessDays} days old)` : ''}
 - Official Source URL: ${item.sourceUrl}
 - Suggested Category: ${item.suggestedCategory}
+- Pre-Draft Research Notes: ${item.researchNotes || 'Verified U.S. consumer finance topic.'}
 - Verified Public Summary / Abstract:
 ${item.summarySnippet}
 
 ${crossCheckContext ? `ADDITIONAL CROSS-CHECK ITEMS FROM MONITORED US SOURCES:\n${crossCheckContext}\n` : ''}
 
-EXISTING FINOVAX ARTICLES (for internal linking context and to ensure 100% original topic angle):
+EXISTING FINOVAX ARTICLES (avoid overlapping headlines or duplicate angles; leverage for natural topical context):
 ${existingLibraryList}
 
-STRICT EDITORIAL, LEGAL, AND FACTUAL RULES:
-1. Write a completely ORIGINAL, plain-English U.S. consumer education article (650 to 1,050 words) explaining what this official update, regulation, trend, or consumer issue means for everyday U.S. households or small businesses.
-2. NEVER copy or lightly paraphrase the source notice. Synthesize practical educational explanations, clear examples (explicitly labeled as "illustrative example" with round numbers when explaining math/mechanics), consumer checklists, and practical next steps.
-3. NEVER fabricate statistics, survey percentages, lender APR quotes, approval odds, company names, or third-party citations not directly supported by the Verified Public Summary above.
-4. NEVER give personalized financial, legal, or tax advice, and NEVER promise loan approval, specific savings, or investment returns.
-5. Clearly attribute the official agency/source (${item.sourceOrg}, dated ${item.publishedAt.slice(0, 10)}) in the body text and include a short consumer verification reminder at the end telling readers to verify current terms directly with licensed institutions or official agency pages.
-6. Format \`bodyMarkdown\` cleanly with ## H2 headings, ### H3 subheadings where helpful, short readable paragraphs, and bulleted checklists.
-7. Choose \`categoryLabel\` strictly from this exact list: ${VALID_FINANCIAL_CATEGORIES.join(', ')}.
-8. Include 4–5 concise \`keyTakeaways\` and 3 helpful plain-English \`faqs\`.`;
+SEO & SEARCH INTENT BRIEF:
+1. Classify \`searchIntent\` accurately as one of: "informational", "commercial-investigation", "comparison", or "transactional-education".
+2. Identify 1 natural \`primaryKeyword\`, 3-5 natural \`secondaryKeywords\`, and 4-6 topical \`semanticTerms\` U.S. consumers actually search, plus 3-5 short \`tags\`. Weave them naturally into headings and prose without keyword stuffing.
+3. Craft a crisp \`seoTitle\` (50-65 characters ideal, under 70 preferred) and meta \`seoDescription\` (135-160 characters summarizing practical consumer value).
+4. Generate a short, clean lowercase URL \`slug\` (3-7 hyphenated words describing the core topic; no dates unless essential).
+
+STRICT EDITORIAL, E-E-A-T, YMYL & STRUCTURE RULES:
+1. Write a completely ORIGINAL, high-utility U.S. consumer education guide (700 to 1,050 words) explaining what this regulatory update, rate development, or consumer finance issue means for everyday U.S. households or small businesses.
+2. Open with a direct answer / search-friendly introduction (2 short paragraphs) and finish with an actionable conclusion summarizing next verification steps.
+3. NEVER include a \`# H1\` line inside \`bodyMarkdown\` (the article title is rendered as the page H1). Structure \`bodyMarkdown\` strictly using \`## H2\` main sections and \`### H3\` subsections in logical hierarchy, short readable paragraphs, bulleted consumer checklists, and a compact Markdown comparison table where side-by-side factors or scenarios help readers compare trade-offs.
+4. Include at least one concrete numeric walkthrough explicitly labeled as an "Illustrative Example" using round hypothetical numbers so readers understand APR, fees, deductibles, or repayment math safely.
+5. NEVER copy source text verbatim. NEVER fabricate statistics, survey percentages, live lender APR quotes, promo bonuses, approval odds, or unverified company names not directly supported by the verified summary above.
+6. NEVER promise guaranteed approval, instant approval, risk-free returns, or credit-score boosts. NEVER give personalized financial, legal, or tax advice.
+7. Highlight practical eligibility boundaries, fee risks, and trade-offs neutrally (YMYL consumer protection standard).
+8. Clearly attribute the official agency/source (${item.sourceOrg}, dated ${item.publishedAt.slice(0, 10)}) in the body text and close with a short consumer verification reminder telling readers FinovaX is educational only and to confirm current rates, terms, and rules directly with licensed institutions or official agency portals.
+9. Choose \`categoryLabel\` strictly from: ${VALID_FINANCIAL_CATEGORIES.join(', ')}.
+10. Include 4-5 concise \`keyTakeaways\`, 3-4 helpful real-intent \`faqs\`, and a brief optional text-only \`imageRecommendation\` describing a helpful educational diagram or chart concept.`;
 
   let rawText = '';
   let lastError: Error | null = null;
@@ -133,7 +176,21 @@ STRICT EDITORIAL, LEGAL, AND FACTUAL RULES:
               slug: { type: Type.STRING },
               seoTitle: { type: Type.STRING },
               seoDescription: { type: Type.STRING },
+              searchIntent: { type: Type.STRING },
+              primaryKeyword: { type: Type.STRING },
+              secondaryKeywords: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              semanticTerms: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
               keywords: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              tags: {
                 type: Type.ARRAY,
                 items: { type: Type.STRING },
               },
@@ -156,13 +213,19 @@ STRICT EDITORIAL, LEGAL, AND FACTUAL RULES:
                   required: ['question', 'answer'],
                 },
               },
+              imageRecommendation: { type: Type.STRING },
             },
             required: [
               'title',
               'slug',
               'seoTitle',
               'seoDescription',
+              'searchIntent',
+              'primaryKeyword',
+              'secondaryKeywords',
+              'semanticTerms',
               'keywords',
+              'tags',
               'categoryLabel',
               'readTime',
               'excerpt',
@@ -219,6 +282,8 @@ STRICT EDITORIAL, LEGAL, AND FACTUAL RULES:
     cleanSlug = `${cleanSlug.slice(0, 100)}-${Date.now().toString().slice(-4)}`;
   }
 
+  const canonicalPath = `/blog/${cleanSlug}`;
+
   const sourceReferences = [
     {
       title: item.headline,
@@ -234,10 +299,6 @@ STRICT EDITORIAL, LEGAL, AND FACTUAL RULES:
     })),
   ];
 
-  const internalLinks = store.settings.autoInternalLinking
-    ? buildInternalLinkSuggestions(normalizedCategory, `${parsed.title} ${parsed.bodyMarkdown}`)
-    : [];
-
   const title = (parsed.title || item.headline).trim().slice(0, 200);
   const seoTitle = (parsed.seoTitle || `${title} | FinovaX`).trim().slice(0, 120);
   const seoDescription = (parsed.seoDescription || parsed.excerpt || item.summarySnippet)
@@ -245,14 +306,43 @@ STRICT EDITORIAL, LEGAL, AND FACTUAL RULES:
     .slice(0, 320);
   const excerpt = (parsed.excerpt || seoDescription).trim().slice(0, 1100);
   const bodyMarkdown = String(parsed.bodyMarkdown || '').trim().slice(0, 24000);
-  const keyTakeaways = Array.isArray(parsed.keyTakeaways)
-    ? parsed.keyTakeaways.map((k) => String(k).trim()).filter(Boolean).slice(0, 6)
-    : [];
+  const keyTakeaways = sanitizeStringList(parsed.keyTakeaways, 6, 260);
   const faqs = Array.isArray(parsed.faqs)
     ? parsed.faqs
         .filter((f) => f && typeof f.question === 'string' && typeof f.answer === 'string')
         .map((f) => ({ question: f.question.trim(), answer: f.answer.trim() }))
+        .filter((f) => f.question && f.answer)
         .slice(0, 5)
+    : [];
+
+  const primaryKeyword = parsed.primaryKeyword?.trim().slice(0, 80) || normalizedCategory;
+  const secondaryKeywords = sanitizeStringList(parsed.secondaryKeywords, 6, 80);
+  const semanticTerms = sanitizeStringList(parsed.semanticTerms, 8, 80);
+  const keywords = sanitizeStringList(
+    [
+      primaryKeyword,
+      ...(Array.isArray(parsed.keywords) ? parsed.keywords : []),
+      ...secondaryKeywords,
+    ],
+    10,
+    80
+  );
+  const tags = sanitizeStringList(
+    [...(Array.isArray(parsed.tags) ? parsed.tags : []), normalizedCategory],
+    6,
+    48
+  );
+
+  const searchIntent: ArticleSearchIntent = VALID_SEARCH_INTENTS.includes(
+    parsed.searchIntent as ArticleSearchIntent
+  )
+    ? (parsed.searchIntent as ArticleSearchIntent)
+    : 'informational';
+
+  const headingAudit = extractMarkdownHeadingOutline(title, bodyMarkdown);
+
+  const internalLinks = store.settings.autoInternalLinking
+    ? buildInternalLinkSuggestions(normalizedCategory, `${title} ${bodyMarkdown}`)
     : [];
 
   const qualityCheck = runQualityAndSafetyAudit(
@@ -267,10 +357,24 @@ STRICT EDITORIAL, LEGAL, AND FACTUAL RULES:
       keyTakeaways,
       sourceReferences,
       sourcePublishedAt: item.publishedAt,
+      keywords,
+      internalLinks,
     },
     store,
     store.settings.minQualityScore
   );
+
+  const seoMetadata: ArticleSeoMetadata = {
+    searchIntent,
+    primaryKeyword,
+    secondaryKeywords,
+    semanticTerms,
+    canonicalPath,
+    headingOutline: headingAudit.outline,
+    faqSchemaEligible: faqs.length >= 2,
+    articleSchemaEligible: true,
+    imageRecommendation: parsed.imageRecommendation?.trim().slice(0, 240) || null,
+  };
 
   const initialStatus: AutopilotArticleDraft['status'] =
     store.settings.mode === 'Manual' ? 'Draft' : 'Awaiting Approval';
@@ -281,12 +385,13 @@ STRICT EDITORIAL, LEGAL, AND FACTUAL RULES:
     researchItemId: item.id,
     firestoreArticleId: null,
     slug: cleanSlug,
+    canonicalPath,
     title,
     seoTitle,
     seoDescription,
-    keywords: Array.isArray(parsed.keywords)
-      ? parsed.keywords.map((k) => String(k).trim()).filter(Boolean).slice(0, 10)
-      : [],
+    keywords,
+    tags,
+    seoMetadata,
     categoryLabel: normalizedCategory,
     categorySlug,
     readTime: (parsed.readTime || '6 min read').trim().slice(0, 30),

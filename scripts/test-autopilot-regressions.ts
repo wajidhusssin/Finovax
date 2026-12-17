@@ -66,7 +66,11 @@ async function runRegressions() {
     sanitizeAndValidateOfferMeta,
     validateContentArticleForWrite,
   } = await import('../server/autopilot/backendValidator.ts');
-  const { runQualityAndSafetyAudit } = await import('../server/autopilot/qualityGate.ts');
+  const {
+    detectKeywordStuffing,
+    extractMarkdownHeadingOutline,
+    runQualityAndSafetyAudit,
+  } = await import('../server/autopilot/qualityGate.ts');
   const { loadAutopilotStore, saveAutopilotStore } = await import('../server/autopilot/store.ts');
   const {
     applyPublishingPolicyToDraft,
@@ -553,6 +557,116 @@ async function runRegressions() {
       assert.equal(sizeAfter, prodStoreSizeBefore, 'server-data/autopilot-store.json byte size changed!');
     }
     pass('FINOVAX_AUTOPILOT_STORE_PATH isolates reads/writes and preserves existing store data byte-for-byte');
+
+    // =========================================================================
+    // 6. Advanced SEO Structure, 7-Pillar Rubric, & Approval Mode Safeguards
+    // =========================================================================
+    console.log('\n6. Regression: Advanced SEO Structure, 7-Pillar Scoring, & Approval Mode Protection');
+
+    // Heading outline hierarchy checks
+    const validOutline = extractMarkdownHeadingOutline(
+      'Understanding APR Disclosures',
+      '## How APR Works\n\nText.\n\n### Origination Fee Effects\n\nMore text.'
+    );
+    assert.equal(validOutline.isValid, true);
+    assert.equal(validOutline.hasInlineH1, false);
+    assert.equal(validOutline.hasSkippedLevel, false);
+    assert.equal(validOutline.outline[0].level, 'H1');
+    assert.equal(validOutline.outline[1].level, 'H2');
+    assert.equal(validOutline.outline[2].level, 'H3');
+
+    const inlineH1Outline = extractMarkdownHeadingOutline(
+      'Understanding APR Disclosures',
+      '# Duplicate H1 Heading\n\n## Section One\n\nBody.'
+    );
+    assert.equal(inlineH1Outline.hasInlineH1, true);
+    assert.equal(inlineH1Outline.isValid, false);
+
+    const skippedLevelOutline = extractMarkdownHeadingOutline(
+      'Understanding APR Disclosures',
+      '### Subsection Before H2\n\n## Late Section'
+    );
+    assert.equal(skippedLevelOutline.hasSkippedLevel, true);
+    assert.equal(skippedLevelOutline.isValid, false);
+
+    // Keyword stuffing detection
+    const cleanDensity = detectKeywordStuffing(buildEducationalMarkdown(), ['personal loans', 'APR']);
+    assert.equal(cleanDensity.isStuffed, false);
+
+    const stuffedBody = Array.from({ length: 18 })
+      .map(() => 'Best cheap personal loans rates comparison personal loans guide.')
+      .join(' ');
+    const stuffedDensity = detectKeywordStuffing(stuffedBody, ['personal loans']);
+    assert.equal(stuffedDensity.isStuffed, true);
+    assert.equal(stuffedDensity.offendingTerm, 'personal loans');
+
+    // 7-pillar rubric check + blocking gates (<85 when unsupported claims or keyword stuffing exist)
+    const seoStore = loadAutopilotStore();
+    const compliantDraft = makeMockAiDraft(seoStore, {
+      id: 'reg-seo-good',
+      slug: 'reg-seo-compliant-guide',
+      canonicalPath: '/blog/reg-seo-compliant-guide',
+      title: 'How Federal Reserve Rate Decisions Affect Consumer Savings',
+      tags: ['Banking and Savings', 'APY', 'CFPB'],
+      seoMetadata: {
+        searchIntent: 'informational',
+        primaryKeyword: 'high-yield savings APY',
+        secondaryKeywords: ['Federal Reserve rates', 'Truth in Savings'],
+        semanticTerms: ['FDIC insurance', 'annual percentage yield'],
+        canonicalPath: '/blog/reg-seo-compliant-guide',
+        headingOutline: validOutline.outline,
+        faqSchemaEligible: true,
+        articleSchemaEligible: true,
+      },
+    });
+    assert.equal(compliantDraft.qualityCheck.pillarScores?.length, 7);
+    const totalMax = compliantDraft.qualityCheck.pillarScores?.reduce((sum, p) => sum + p.maxScore, 0);
+    assert.equal(totalMax, 100, '7 quality pillars must total exactly 100 points');
+    assert.ok(compliantDraft.qualityCheck.overallScore >= 85);
+
+    // Unsupported blanket statistical claim must trigger blocking issue & cap score below 85
+    const claimDraft = makeMockAiDraft(seoStore, {
+      id: 'reg-seo-claim',
+      slug: 'reg-seo-unsupported-claim',
+      title: 'Unsupported Blanket Claim Draft',
+      bodyMarkdown: `${buildEducationalMarkdown()}\n\n100% of Americans double their savings overnight with Acme Bank.`,
+      qualityCheck: undefined,
+    });
+    assert.equal(claimDraft.qualityCheck.passed, false);
+    assert.ok(claimDraft.qualityCheck.overallScore < 85);
+    assert.ok(claimDraft.qualityCheck.blockingIssues.length >= 1);
+
+    // Canonical path, tags, and seoMetadata preservation without ownerId leak
+    const pubSeoDraft = {
+      ...compliantDraft,
+      status: 'Published' as const,
+      publishedAt: new Date().toISOString(),
+      expiresAt: computeExpiresAtIso(new Date().toISOString()),
+    };
+    const validatedSeoDraft = validateContentArticleForWrite(pubSeoDraft, {
+      existingDrafts: [],
+      knownBaselineSlugs: new Set(),
+    });
+    assert.equal(validatedSeoDraft.canonicalPath, '/blog/reg-seo-compliant-guide');
+    assert.deepEqual(validatedSeoDraft.tags, ['Banking and Savings', 'APY', 'CFPB']);
+
+    const publicSeoRecord = buildAndValidatePublicArticleRecord(validatedSeoDraft);
+    assert.equal(publicSeoRecord.canonicalPath, '/blog/reg-seo-compliant-guide');
+    assert.equal(publicSeoRecord.seoMetadata?.faqSchemaEligible, true);
+    assert.equal(publicSeoRecord.seoMetadata?.articleSchemaEligible, true);
+    assert.equal('ownerId' in (publicSeoRecord as unknown as Record<string, unknown>), false);
+
+    // Approval mode protection: never auto-publish even if score is 100/100
+    seoStore.settings.mode = 'Approval';
+    const approvalProtectedDraft = makeMockAiDraft(seoStore, {
+      id: 'reg-approval-hold',
+      slug: 'reg-approval-hold-guide',
+      title: 'Manual Approval Protection Verification Guide',
+    });
+    await applyPublishingPolicyToDraft(approvalProtectedDraft, seoStore);
+    assert.equal(approvalProtectedDraft.status, 'Awaiting Approval');
+    assert.equal(approvalProtectedDraft.autoPublished, false);
+    pass('SEO outline/keyword checks, 7-pillar 100-pt rubric, canonical/schema metadata, and Approval mode hold verified');
 
     console.log(`\nALL ${checksPassed} REGRESSION CHECKS PASSED.`);
   } finally {

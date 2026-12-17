@@ -9,10 +9,12 @@ interface SeoConfig {
   robots: string;
   canonicalUrl: string;
   ogType: 'website' | 'article';
+  ogImage: string;
   jsonLd: Record<string, unknown>;
 }
 
 const SITE_NAME = 'FinovaX';
+const DEFAULT_OG_IMAGE_PATH = '/assets/aistudio/eacc445c-c5be-4824-9327-266e1c875ba3_6e6f845d.png';
 
 const STATIC_SEO: Record<string, { title: string; description: string }> = {
   home: {
@@ -132,6 +134,8 @@ export function getSeoForPage(
       : getPathForPage(page);
   const canonicalUrl = `${origin}${pathname}`;
 
+  const defaultOgImage = `${origin}${DEFAULT_OG_IMAGE_PATH}`;
+
   if (isAdminPage(page)) {
     const meta = STATIC_SEO.admin;
     return {
@@ -140,6 +144,7 @@ export function getSeoForPage(
       robots: 'noindex, nofollow',
       canonicalUrl,
       ogType: 'website',
+      ogImage: defaultOgImage,
       jsonLd: {
         '@context': 'https://schema.org',
         '@graph': [buildWebSiteSchema(origin)],
@@ -155,6 +160,7 @@ export function getSeoForPage(
       robots: 'noindex, follow',
       canonicalUrl,
       ogType: 'website',
+      ogImage: defaultOgImage,
       jsonLd: {
         '@context': 'https://schema.org',
         '@graph': [buildOrganizationSchema(origin), buildWebSiteSchema(origin)],
@@ -175,12 +181,31 @@ export function getSeoForPage(
         robots: 'noindex, follow',
         canonicalUrl,
         ogType: 'website',
+        ogImage: defaultOgImage,
         jsonLd: {
           '@context': 'https://schema.org',
           '@graph': [buildOrganizationSchema(origin), buildWebSiteSchema(origin)],
         },
       };
     }
+
+    const articlePath = article.canonicalPath?.startsWith('/')
+      ? article.canonicalPath
+      : article.seoMetadata?.canonicalPath?.startsWith('/')
+      ? article.seoMetadata.canonicalPath
+      : pathname;
+    const articleCanonicalUrl = `${origin}${articlePath}`;
+    const articleOgImage = article.imagePath?.startsWith('/')
+      ? `${origin}${article.imagePath}`
+      : defaultOgImage;
+    const faqEligible =
+      article.seoMetadata?.faqSchemaEligible !== false && article.faqs.length > 0;
+    const articleKeywords = [
+      ...(article.tags || []),
+      ...(article.keywords || []),
+      ...(article.seoMetadata?.primaryKeyword ? [article.seoMetadata.primaryKeyword] : []),
+      ...(article.seoMetadata?.secondaryKeywords || []),
+    ].filter(Boolean);
 
     const graph: Record<string, unknown>[] = [
       buildOrganizationSchema(origin),
@@ -190,22 +215,36 @@ export function getSeoForPage(
         headline: article.title,
         description: article.seoDescription,
         inLanguage: 'en-US',
+        articleSection: article.categoryLabel,
+        ...(articleKeywords.length > 0 ? { keywords: Array.from(new Set(articleKeywords)).slice(0, 10) } : {}),
+        ...(article.publishedAt ? { datePublished: article.publishedAt } : {}),
+        ...(article.lastReviewedAt || article.updatedAt || article.publishedAt
+          ? { dateModified: article.lastReviewedAt || article.updatedAt || article.publishedAt }
+          : {}),
         author: {
           '@type': 'Organization',
           name: article.authorName,
         },
+        ...(article.reviewerName
+          ? {
+              reviewedBy: {
+                '@type': 'Person',
+                name: article.reviewerName,
+              },
+            }
+          : {}),
         publisher: { '@id': `${origin}/#organization` },
-        mainEntityOfPage: canonicalUrl,
-        ...(article.imagePath ? { image: `${origin}${article.imagePath}` } : {}),
+        mainEntityOfPage: articleCanonicalUrl,
+        image: articleOgImage,
       },
       buildBreadcrumbSchema([
         { name: 'Home', item: `${origin}/` },
         { name: 'Financial Guides', item: `${origin}/blog` },
-        { name: article.title, item: canonicalUrl },
+        { name: article.title, item: articleCanonicalUrl },
       ]),
     ];
 
-    if (article.faqs.length > 0) {
+    if (faqEligible) {
       graph.push({
         '@type': 'FAQPage',
         mainEntity: article.faqs.map((faq) => ({
@@ -223,8 +262,9 @@ export function getSeoForPage(
       title: article.seoTitle,
       description: article.seoDescription,
       robots: 'index, follow',
-      canonicalUrl,
+      canonicalUrl: articleCanonicalUrl,
       ogType: 'article',
+      ogImage: articleOgImage,
       jsonLd: {
         '@context': 'https://schema.org',
         '@graph': graph,
@@ -241,6 +281,7 @@ export function getSeoForPage(
         robots: 'index, follow',
         canonicalUrl,
         ogType: 'website',
+        ogImage: defaultOgImage,
         jsonLd: {
           '@context': 'https://schema.org',
           '@graph': [
@@ -304,6 +345,7 @@ export function getSeoForPage(
     robots: 'index, follow',
     canonicalUrl,
     ogType: 'website',
+    ogImage: defaultOgImage,
     jsonLd: {
       '@context': 'https://schema.org',
       '@graph': graph,
@@ -316,7 +358,7 @@ export function applySeoTags(
   extraArticles: BlogArticle[] = []
 ): void {
   if (typeof document === 'undefined') return;
-  const { title, description, robots, canonicalUrl, ogType, jsonLd } = getSeoForPage(
+  const { title, description, robots, canonicalUrl, ogType, ogImage, jsonLd } = getSeoForPage(
     page,
     extraArticles
   );
@@ -335,12 +377,16 @@ export function applySeoTags(
 
   upsertMeta('name', 'description', description);
   upsertMeta('name', 'robots', robots);
+  upsertMeta('property', 'og:site_name', SITE_NAME);
   upsertMeta('property', 'og:url', canonicalUrl);
   upsertMeta('property', 'og:type', ogType);
   upsertMeta('property', 'og:title', title);
   upsertMeta('property', 'og:description', description);
+  upsertMeta('property', 'og:image', ogImage);
+  upsertMeta('name', 'twitter:card', 'summary_large_image');
   upsertMeta('name', 'twitter:title', title);
   upsertMeta('name', 'twitter:description', description);
+  upsertMeta('name', 'twitter:image', ogImage);
 
   let canonicalEl = document.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
   if (!canonicalEl) {

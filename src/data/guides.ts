@@ -10,7 +10,7 @@ export const FEATURED_GUIDES: FinancialGuide[] = [
     updatedLabel: 'Editorial Guide · U.S. Edition',
     summary:
       'A practical framework for weighing flat-rate cash back against annual-fee travel cards, foreign transaction charges, and introductory APR windows.',
-    imagePath: '/src/assets/images/guide_credit_cards_1797005942864.jpg',
+    imagePath: '/assets/images/guide_credit_cards_1797005942864.jpg',
     imageAlt: 'Matte navy and emerald metal financial cards resting on white travertine stone',
     sections: [
       {
@@ -41,7 +41,7 @@ export const FEATURED_GUIDES: FinancialGuide[] = [
     updatedLabel: 'Editorial Guide · U.S. Edition',
     summary:
       'Learn how to compare multiple mortgage offers using standardized federal Loan Estimate forms, discount point math, and escrow breakdowns.',
-    imagePath: '/src/assets/images/guide_home_mortgage_1797005943609.jpg',
+    imagePath: '/assets/images/guide_home_mortgage_1797005943609.jpg',
     imageAlt: 'Contemporary American residential home exterior with landscaped lawn at golden hour',
     sections: [
       {
@@ -72,7 +72,7 @@ export const FEATURED_GUIDES: FinancialGuide[] = [
     updatedLabel: 'Editorial Guide · U.S. Edition',
     summary:
       'Why U.S. sole proprietors and LLCs compare dedicated business checking, high-yield reserves, and structured working capital before borrowing.',
-    imagePath: '/src/assets/images/guide_business_banking_1797005943832.jpg',
+    imagePath: '/assets/images/guide_business_banking_1797005943832.jpg',
     imageAlt: 'Modern American small business studio desk with ledger notebook and tablet chart',
     sections: [
       {

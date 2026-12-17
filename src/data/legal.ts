@@ -19,17 +19,19 @@ export const PRIVACY_POLICY_SECTIONS: LegalSection[] = [
     ],
   },
   {
-    heading: '3. Cookies & Third-Party Advertising Disclosure',
+    heading: '3. Cookies, Google AdSense & Third-Party Advertising Disclosure',
     paragraphs: [
-      'FinovaX aims to keep browsing fast and unobtrusive. Essential browser storage or technical cookies may be used to preserve navigation state or application security.',
-      'If third-party advertising partners such as Google AdSense are enabled on FinovaX, third-party vendors (including Google) may use cookies or similar identifiers to serve ads based on a visitor’s prior visits to this website or other websites on the internet. Visitors may manage or opt out of personalized advertising through Google Ads Settings or browser cookie controls at any time.',
+      'FinovaX aims to keep browsing fast and unobtrusive. Essential browser storage or technical cookies may be used to preserve display preferences (such as dark or light theme), navigation state, or application security.',
+      'If Google AdSense or other third-party advertising partners are active on FinovaX, Google and third-party vendors use cookies or similar identifiers to serve ads based on a visitor’s prior visits to this website or other websites on the internet.',
+      'Google’s use of advertising cookies enables it and its partners to serve personalized or non-personalized ads to visitors. You may opt out of personalized advertising at any time by visiting Google Ads Settings (https://adssettings.google.com) or opt out of participating third-party vendor cookies via the Digital Advertising Alliance (https://optout.aboutads.info), as well as through your browser’s cookie controls.',
+      'Where required by applicable regional privacy laws (including EEA/UK GDPR or eligible U.S. state privacy frameworks), FinovaX surfaces explicit consent choices before non-essential advertising cookies operate.',
     ],
   },
   {
     heading: '4. Outbound Provider Links & U.S. State Privacy Rights',
     paragraphs: [
       'If you click an outbound link to visit an external bank, lender, credit issuer, or insurer outside of FinovaX, any information you submit on their website is governed exclusively by that provider’s privacy policy and security practices.',
-      'Residents of California and other U.S. states with applicable consumer privacy laws may contact us via our Contact Us page to ask questions about inquiry data handling or request deletion of inquiry submissions.',
+      'Residents of California (CCPA/CPRA) and other U.S. states with applicable consumer privacy laws may contact us via our Contact Us page to ask questions about inquiry data handling, request access to submitted inquiry records, or request deletion of inquiry submissions.',
     ],
   },
   {
@@ -146,8 +148,9 @@ export const EDITORIAL_POLICY_SECTIONS: LegalSection[] = [
     ],
   },
   {
-    heading: '3. Separation of Education and Verified Listings',
+    heading: '3. Editorial Review, Publishing Gates & Review Dates',
     paragraphs: [
+      'Published financial guides display attribution for the author and editorial compliance reviewer alongside visible publication and last-reviewed dates so readers can judge freshness at a glance.',
       'Verified partner listings are stored and reviewed strictly through verified records. When no verified offer is available in a category, FinovaX displays an empty-state notice and directs visitors to objective comparison checklists rather than inserting sample or demo offers.',
     ],
   },
@@ -182,7 +185,7 @@ export const FINANCIAL_CONTENT_POLICY_SECTIONS: LegalSection[] = [
   {
     heading: '4. Advertising & Monetization Boundaries',
     paragraphs: [
-      'Any future display advertising (such as Google AdSense units, if enabled) and any verified affiliate links must remain visually distinguishable from editorial articles and navigation controls, ensuring advertisements never obscure content or mislead readers into accidental clicks.',
+      'Any future display advertising (such as Google AdSense units, if enabled) and any verified affiliate links must remain clearly labeled and visually separated from editorial text, headings, and navigation buttons, ensuring advertisements never disguise themselves as site navigation or induce accidental clicks.',
     ],
   },
 ];

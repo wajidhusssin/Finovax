@@ -24,6 +24,9 @@ export interface DiscoveredFeedItem {
   isRelevant?: boolean;
   rejectionReason?: string | null;
   sourceReliabilityTier?: 'official-gov' | 'reputable-us-media';
+  freshnessStatus?: 'fresh' | 'aging' | 'stale' | 'unknown';
+  freshnessDays?: number | null;
+  researchNotes?: string | null;
 }
 
 const USER_AGENT = 'FinovaX-Editorial-Bot/1.0 (+https://finovax.example/editorial-policy)';
@@ -247,25 +250,30 @@ function parseRssOrAtom(
 
       if (!headline || !link || !/^https:\/\//i.test(link)) continue;
 
+      const publishedAtIso = normalizeDateIso(pubRaw);
       const summarySnippet = rawDesc.slice(0, 650) || headline;
       const relevance = evaluateTopicRelevance(
         headline,
         summarySnippet,
         sourceOrg,
         link,
-        trustTier
+        trustTier,
+        publishedAtIso
       );
 
       results.push({
         headline: headline.slice(0, 220),
         sourceUrl: link,
-        publishedAt: normalizeDateIso(pubRaw),
+        publishedAt: publishedAtIso,
         summarySnippet,
         suggestedCategory: relevance.matchedCategory || classifyFinancialCategory(headline, summarySnippet, fallbackCategory),
         relevanceScore: relevance.relevanceScore,
         isRelevant: relevance.isRelevant,
         rejectionReason: relevance.rejectionReason,
         sourceReliabilityTier: relevance.sourceReliabilityTier,
+        freshnessStatus: relevance.freshnessStatus,
+        freshnessDays: relevance.freshnessDays,
+        researchNotes: relevance.researchNotes,
       });
     }
     return results;
@@ -281,25 +289,30 @@ function parseRssOrAtom(
 
     if (!headline || !link || !/^https:\/\//i.test(link)) continue;
 
+    const publishedAtIso = normalizeDateIso(pubRaw);
     const summarySnippet = rawDesc.slice(0, 650) || headline;
     const relevance = evaluateTopicRelevance(
       headline,
       summarySnippet,
       sourceOrg,
       link,
-      trustTier
+      trustTier,
+      publishedAtIso
     );
 
     results.push({
       headline: headline.slice(0, 220),
       sourceUrl: link,
-      publishedAt: normalizeDateIso(pubRaw),
+      publishedAt: publishedAtIso,
       summarySnippet,
       suggestedCategory: relevance.matchedCategory || classifyFinancialCategory(headline, summarySnippet, fallbackCategory),
       relevanceScore: relevance.relevanceScore,
       isRelevant: relevance.isRelevant,
       rejectionReason: relevance.rejectionReason,
       sourceReliabilityTier: relevance.sourceReliabilityTier,
+      freshnessStatus: relevance.freshnessStatus,
+      freshnessDays: relevance.freshnessDays,
+      researchNotes: relevance.researchNotes,
     });
   }
 
@@ -336,24 +349,29 @@ function parseFederalRegisterJson(
       String(doc.abstract || '').trim() ||
       `Official ${doc.type || 'Notice'} (${doc.document_number || 'Federal Register'}) published ${doc.publication_date || ''}.`;
 
+    const publishedAtIso = normalizeDateIso(String(doc.publication_date || ''));
     const relevance = evaluateTopicRelevance(
       headline,
       snippet,
       sourceOrg,
       link,
-      trustTier
+      trustTier,
+      publishedAtIso
     );
 
     items.push({
       headline: headline.slice(0, 220),
       sourceUrl: link,
-      publishedAt: normalizeDateIso(String(doc.publication_date || '')),
+      publishedAt: publishedAtIso,
       summarySnippet: snippet.slice(0, 650),
       suggestedCategory: relevance.matchedCategory || classifyFinancialCategory(headline, snippet, fallbackCategory),
       relevanceScore: relevance.relevanceScore,
       isRelevant: relevance.isRelevant,
       rejectionReason: relevance.rejectionReason,
       sourceReliabilityTier: relevance.sourceReliabilityTier,
+      freshnessStatus: relevance.freshnessStatus,
+      freshnessDays: relevance.freshnessDays,
+      researchNotes: relevance.researchNotes,
     });
   }
   return items;
@@ -389,25 +407,30 @@ function parseTreasuryFiscalRatesJson(
   const summarySnippet = `Official U.S. Department of the Treasury Fiscal Data benchmark report for ${latestDate}. Reported security rates: ${rateSummaries}. Used for consumer context on macro interest rate environments.`;
 
   const itemUrl = `https://fiscaldata.treasury.gov/datasets/average-interest-rates-treasury-securities/average-interest-rates-on-u-s-treasury-securities#${latestDate}`;
+  const publishedAtIso = normalizeDateIso(latestDate);
   const relevance = evaluateTopicRelevance(
     headline,
     summarySnippet,
     sourceOrg,
     itemUrl,
-    trustTier
+    trustTier,
+    publishedAtIso
   );
 
   return [
     {
       headline,
       sourceUrl: itemUrl,
-      publishedAt: normalizeDateIso(latestDate),
+      publishedAt: publishedAtIso,
       summarySnippet,
       suggestedCategory: relevance.matchedCategory || classifyFinancialCategory(headline, summarySnippet, fallbackCategory || 'Banking and Savings'),
       relevanceScore: relevance.relevanceScore,
       isRelevant: relevance.isRelevant,
       rejectionReason: relevance.rejectionReason,
       sourceReliabilityTier: relevance.sourceReliabilityTier,
+      freshnessStatus: relevance.freshnessStatus,
+      freshnessDays: relevance.freshnessDays,
+      researchNotes: relevance.researchNotes,
     },
   ];
 }

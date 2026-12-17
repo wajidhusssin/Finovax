@@ -15,7 +15,7 @@ export const BLOG_ARTICLES: BlogArticle[] = [
     authorRole: 'Consumer Credit & Lending Desk',
     excerpt:
       'Understanding how lender origination fees and repayment length create gaps between a headline interest rate and the true Annual Percentage Rate.',
-    imagePath: '/src/assets/images/guide_business_banking_1797005943832.jpg',
+    imagePath: '/assets/images/guide_business_banking_1797005943832.jpg',
     imageAlt: 'Financial ledger and tablet showing clean comparison charts on an oak desk',
     relatedCategorySlugs: ['personal-loans', 'auto-loans', 'mortgages'],
     contentParagraphs: [
@@ -98,7 +98,7 @@ export const BLOG_ARTICLES: BlogArticle[] = [
     authorRole: 'Credit Education Desk',
     excerpt:
       'How statement closing dates, total credit limits, and keeping older no-fee accounts open influence U.S. credit scoring models.',
-    imagePath: '/src/assets/images/guide_credit_cards_1797005942864.jpg',
+    imagePath: '/assets/images/guide_credit_cards_1797005942864.jpg',
     imageAlt: 'Two matte financial cards arranged on white stone surface',
     relatedCategorySlugs: ['credit-building', 'credit-cards'],
     contentParagraphs: [
@@ -253,7 +253,7 @@ export const BLOG_ARTICLES: BlogArticle[] = [
     authorRole: 'Auto & Consumer Lending Desk',
     excerpt:
       'Examining negative equity risk, depreciation curves, and why shorter financing terms often protect household cash flow long-term.',
-    imagePath: '/src/assets/images/guide_home_mortgage_1797005943609.jpg',
+    imagePath: '/assets/images/guide_home_mortgage_1797005943609.jpg',
     imageAlt: 'Contemporary American home driveway and residential exterior',
     relatedCategorySlugs: ['auto-loans', 'insurance', 'personal-loans'],
     contentParagraphs: [

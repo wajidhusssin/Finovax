@@ -160,13 +160,17 @@ export async function runAutopilotCycle(options: {
                     rejectionReason: entry.rejectionReason ?? null,
                     matchedCategory: entry.suggestedCategory,
                     sourceReliabilityTier: entry.sourceReliabilityTier || source.trustTier,
+                    freshnessStatus: entry.freshnessStatus,
+                    freshnessDays: entry.freshnessDays,
+                    researchNotes: entry.researchNotes ?? null,
                   }
                 : evaluateTopicRelevance(
                     entry.headline,
                     entry.summarySnippet,
                     source.organization,
                     entry.sourceUrl,
-                    source.trustTier
+                    source.trustTier,
+                    entry.publishedAt
                   );
 
             const isConsumerRelevant = relevance.isRelevant;
@@ -197,6 +201,9 @@ export async function runAutopilotCycle(options: {
                 : relevance.rejectionReason,
               sourceReliabilityTier: relevance.sourceReliabilityTier,
               isConsumerRelevant,
+              freshnessStatus: relevance.freshnessStatus,
+              freshnessDays: relevance.freshnessDays,
+              researchNotes: relevance.researchNotes,
             };
 
             store.researchQueue.unshift(queueItem);
@@ -227,10 +234,11 @@ export async function runAutopilotCycle(options: {
           Math.min(5, options.maxDraftsOverride ?? store.settings.maxDraftsPerRun)
         );
 
-        // Strictly exclude items with status !== 'queued' or with low relevance / rejection reason
+        // Strictly exclude items with status !== 'queued', stale freshness, or low relevance / rejection reason
         const allQueued = store.researchQueue.filter(
           (q) =>
             q.status === 'queued' &&
+            q.freshnessStatus !== 'stale' &&
             (q.relevanceScore === undefined || q.relevanceScore >= 65) &&
             !q.rejectionReason
         );
@@ -527,12 +535,17 @@ export async function generateDraftForSpecificItem(
       item.headline,
       item.summarySnippet,
       item.sourceOrg,
-      item.sourceUrl
+      item.sourceUrl,
+      undefined,
+      item.publishedAt
     );
     item.relevanceScore = evalResult.relevanceScore;
     item.rejectionReason = evalResult.rejectionReason;
     item.sourceReliabilityTier = evalResult.sourceReliabilityTier;
     item.isConsumerRelevant = evalResult.isRelevant;
+    item.freshnessStatus = evalResult.freshnessStatus;
+    item.freshnessDays = evalResult.freshnessDays;
+    item.researchNotes = evalResult.researchNotes;
     if (evalResult.matchedCategory) {
       item.suggestedCategory = evalResult.matchedCategory;
     }

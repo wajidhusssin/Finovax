@@ -291,13 +291,33 @@ export function validateContentArticleForWrite(
     }
   }
 
+  const canonicalPath =
+    draft.canonicalPath && draft.canonicalPath.trim().startsWith('/')
+      ? draft.canonicalPath.trim().slice(0, 200)
+      : `/blog/${slug}`;
+  const tags = Array.isArray(draft.tags)
+    ? Array.from(new Set(draft.tags.map((t) => String(t).trim().slice(0, 48)).filter(Boolean))).slice(0, 8)
+    : undefined;
+
   return {
     ...draft,
     sourceType,
     slug,
+    canonicalPath,
     title,
     seoTitle,
     seoDescription,
+    ...(tags ? { tags } : {}),
+    ...(draft.seoMetadata
+      ? {
+          seoMetadata: {
+            ...draft.seoMetadata,
+            canonicalPath: draft.seoMetadata.canonicalPath || canonicalPath,
+            faqSchemaEligible: (draft.faqs?.length || 0) >= 2,
+            articleSchemaEligible: draft.seoMetadata.articleSchemaEligible ?? true,
+          },
+        }
+      : {}),
     offerMeta: validatedOfferMeta,
     publishedAt,
     expiresAt,
@@ -346,13 +366,39 @@ export function buildAndValidatePublicArticleRecord(
     };
   }
 
+  const cleanSlug = draft.slug.trim().toLowerCase();
+  const canonicalPath =
+    draft.canonicalPath && draft.canonicalPath.trim().startsWith('/')
+      ? draft.canonicalPath.trim().slice(0, 200)
+      : `/blog/${cleanSlug}`;
+  const tags = Array.isArray(draft.tags)
+    ? Array.from(new Set(draft.tags.map((t) => String(t).trim().slice(0, 48)).filter(Boolean))).slice(0, 8)
+    : undefined;
+
   const record: PublicArticleRecord = {
     id: draft.id,
     sourceType,
-    slug: draft.slug.trim().toLowerCase(),
+    slug: cleanSlug,
+    canonicalPath,
     title: draft.title.trim(),
     seoTitle: draft.seoTitle.trim() || `${draft.title.trim()} | FinovaX`,
     seoDescription: draft.seoDescription.trim() || draft.excerpt.trim(),
+    ...(tags && tags.length > 0 ? { tags } : {}),
+    ...(draft.seoMetadata
+      ? {
+          seoMetadata: {
+            searchIntent: draft.seoMetadata.searchIntent,
+            primaryKeyword: draft.seoMetadata.primaryKeyword,
+            secondaryKeywords: draft.seoMetadata.secondaryKeywords,
+            semanticTerms: draft.seoMetadata.semanticTerms,
+            canonicalPath: draft.seoMetadata.canonicalPath || canonicalPath,
+            headingOutline: draft.seoMetadata.headingOutline,
+            faqSchemaEligible: (draft.faqs?.length || 0) >= 2,
+            articleSchemaEligible: draft.seoMetadata.articleSchemaEligible ?? true,
+            imageRecommendation: draft.seoMetadata.imageRecommendation ?? null,
+          },
+        }
+      : {}),
     categoryLabel: draft.categoryLabel,
     categorySlug: draft.categorySlug,
     readTime: draft.readTime || '6 min read',
@@ -361,11 +407,17 @@ export function buildAndValidatePublicArticleRecord(
       sourceType === 'manual'
         ? 'FinovaX Editorial Desk'
         : 'Automated Research & Editorial Review Desk',
+    reviewerName: draft.reviewerName?.trim() || 'Wajid Hussain (FinovaX Editorial Compliance Review)',
+    reviewerRole: draft.reviewerRole?.trim() || 'YMYL Accuracy & FTC Disclosure Reviewer',
+    lastReviewedAt: draft.lastReviewedAt || draft.updatedAt || draft.publishedAt,
     excerpt: draft.excerpt.trim(),
     bodyMarkdown: draft.bodyMarkdown.trim(),
     keyTakeaways: (draft.keyTakeaways || []).slice(0, 12),
     faqs: (draft.faqs || []).slice(0, 10),
     sourceReferences: (draft.sourceReferences || []).slice(0, 15),
+    ...(draft.internalLinks && draft.internalLinks.length > 0
+      ? { internalLinks: draft.internalLinks.slice(0, 6) }
+      : {}),
     ...(publicOfferMeta ? { offerMeta: publicOfferMeta } : {}),
     status: isFresh ? 'Published' : 'Expired',
     publishedAt: draft.publishedAt,

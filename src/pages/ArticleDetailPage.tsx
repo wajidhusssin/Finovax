@@ -5,7 +5,37 @@ import { NewsletterSection } from '../components/NewsletterSection';
 import { getCategoryBySlug } from '../data/categories';
 import { BlogArticle, PageSlug } from '../types';
 import { isArticleFreshForPublicDisplay } from '../utils/articleFreshness';
-import { getPathForPage } from '../utils/router';
+import { getPathForPage, parseLocationToPage } from '../utils/router';
+
+function formatDisplayDate(isoValue?: string | null): string | null {
+  if (!isoValue) return null;
+  const parsed = Date.parse(isoValue);
+  if (!Number.isFinite(parsed)) return null;
+  return new Date(parsed).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+}
+
+function stripInlineMarkdown(text: string): string {
+  return text.replace(/\*\*(.*?)\*\*/g, '$1').replace(/`([^`]+)`/g, '$1');
+}
+
+function isMarkdownTableBlock(lines: string[]): boolean {
+  if (lines.length < 3) return false;
+  const headerLine = lines[0];
+  const separatorLine = lines[1];
+  return (
+    headerLine.includes('|') &&
+    /^\|?(\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?$/.test(separatorLine)
+  );
+}
+
+function parseMarkdownTableCells(rowLine: string): string[] {
+  const trimmed = rowLine.trim().replace(/^\|/, '').replace(/\|$/, '');
+  return trimmed.split('|').map((cell) => stripInlineMarkdown(cell.trim()));
+}
 
 interface ArticleDetailPageProps {
   slug: string;
@@ -109,19 +139,41 @@ export function ArticleDetailPage({
               {article.title}
             </h1>
 
-            <p className="text-sm text-[#94A3B8]">
-              By {article.authorName} · {article.authorRole} ·{' '}
-              <a
-                href={getPathForPage('editorial-policy')}
-                onClick={(e) => {
-                  e.preventDefault();
-                  onNavigate('editorial-policy');
-                }}
-                className="text-[#10B981] hover:underline"
-              >
-                Editorial Standards
-              </a>
-            </p>
+            <div className="space-y-1 text-sm text-[#94A3B8]">
+              <p>
+                By <span className="text-slate-200 font-medium">{article.authorName}</span> · {article.authorRole} ·{' '}
+                <a
+                  href={getPathForPage('editorial-policy')}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    onNavigate('editorial-policy');
+                  }}
+                  className="text-[#10B981] hover:underline"
+                >
+                  Editorial Standards
+                </a>
+              </p>
+              <p className="text-xs text-[#94A3B8]">
+                Reviewed by{' '}
+                <span className="text-slate-200 font-medium">
+                  {article.reviewerName || 'Wajid Hussain (FinovaX Editorial Compliance Review)'}
+                </span>
+                {formatDisplayDate(article.publishedAt) && (
+                  <> · Published {formatDisplayDate(article.publishedAt)}</>
+                )}
+                {formatDisplayDate(
+                  article.lastReviewedAt || article.updatedAt || article.publishedAt
+                ) && (
+                  <>
+                    {' '}
+                    · Last Reviewed{' '}
+                    {formatDisplayDate(
+                      article.lastReviewedAt || article.updatedAt || article.publishedAt
+                    )}
+                  </>
+                )}
+              </p>
+            </div>
           </div>
         </div>
       </section>
@@ -217,6 +269,48 @@ export function ArticleDetailPage({
                           );
                         }
                         const lines = block.split('\n').map((l) => l.trim()).filter(Boolean);
+                        if (isMarkdownTableBlock(lines)) {
+                          const headers = parseMarkdownTableCells(lines[0]);
+                          const rows = lines.slice(2).map(parseMarkdownTableCells);
+                          return (
+                            <div
+                              key={index}
+                              className="overflow-x-auto rounded-xl border border-[#263449] bg-[#1C293B]"
+                            >
+                              <table className="w-full text-left border-collapse text-xs sm:text-sm">
+                                <thead>
+                                  <tr className="border-b border-[#263449] bg-[#151F30]">
+                                    {headers.map((headerCell, hIdx) => (
+                                      <th
+                                        key={hIdx}
+                                        className="px-4 py-3 font-display font-semibold text-white whitespace-nowrap"
+                                      >
+                                        {headerCell}
+                                      </th>
+                                    ))}
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {rows.map((rowCells, rIdx) => (
+                                    <tr
+                                      key={rIdx}
+                                      className="border-b last:border-b-0 border-[#263449]"
+                                    >
+                                      {headers.map((_, cIdx) => (
+                                        <td
+                                          key={cIdx}
+                                          className="px-4 py-3 text-slate-200 align-top leading-relaxed"
+                                        >
+                                          {rowCells[cIdx] || '—'}
+                                        </td>
+                                      ))}
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          );
+                        }
                         if (lines.length > 0 && lines.every((l) => /^[-*]\s+/.test(l))) {
                           return (
                             <ul key={index} className="space-y-2.5 pl-1">
@@ -229,10 +323,21 @@ export function ArticleDetailPage({
                                     className="w-4 h-4 text-[#10B981] shrink-0 mt-1"
                                     aria-hidden="true"
                                   />
-                                  <span>{line.replace(/^[-*]\s+/, '').replace(/\*\*(.*?)\*\*/g, '$1')}</span>
+                                  <span>{stripInlineMarkdown(line.replace(/^[-*]\s+/, ''))}</span>
                                 </li>
                               ))}
                             </ul>
+                          );
+                        }
+                        if (lines.length > 0 && lines.every((l) => /^\d+\.\s+/.test(l))) {
+                          return (
+                            <ol key={index} className="space-y-2.5 pl-5 list-decimal text-sm sm:text-base text-slate-200 leading-relaxed">
+                              {lines.map((line, lIdx) => (
+                                <li key={lIdx} className="pl-1">
+                                  {stripInlineMarkdown(line.replace(/^\d+\.\s+/, ''))}
+                                </li>
+                              ))}
+                            </ol>
                           );
                         }
                         return (
@@ -240,7 +345,7 @@ export function ArticleDetailPage({
                             key={index}
                             className="text-sm sm:text-base text-slate-200 leading-relaxed"
                           >
-                            {block.replace(/\*\*(.*?)\*\*/g, '$1')}
+                            {stripInlineMarkdown(block)}
                           </p>
                         );
                       })}
@@ -363,32 +468,68 @@ export function ArticleDetailPage({
                   </ul>
                 </div>
 
-                {/* Internal Links to Related Financial Categories */}
-                {relatedCategorySlugs.length > 0 && (
-                  <div className="border-t border-[#263449] pt-6 space-y-3">
-                    <h2 className="font-display text-base font-bold text-white">
-                      Related Financial Categories
-                    </h2>
-                    <div className="flex flex-wrap gap-2.5">
-                      {relatedCategorySlugs.map((catSlug) => {
-                        const cat = getCategoryBySlug(catSlug);
-                        if (!cat) return null;
-                        return (
-                          <a
-                            key={cat.slug}
-                            href={getPathForPage(cat.slug)}
-                            onClick={(e) => {
-                              e.preventDefault();
-                              onNavigate(cat.slug);
-                            }}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1C293B] border border-[#263449] hover:border-[#10B981] text-xs sm:text-sm font-semibold text-white transition-colors"
-                          >
-                            <span>{cat.title}</span>
-                            <ArrowRight className="w-3.5 h-3.5 text-[#10B981]" aria-hidden="true" />
-                          </a>
-                        );
-                      })}
-                    </div>
+                {/* Internal Links to Related Financial Categories & Guides */}
+                {(relatedCategorySlugs.length > 0 || (article.internalLinks && article.internalLinks.length > 0)) && (
+                  <div className="border-t border-[#263449] pt-6 space-y-4">
+                    {relatedCategorySlugs.length > 0 && (
+                      <div className="space-y-3">
+                        <h2 className="font-display text-base font-bold text-white">
+                          Related Financial Categories
+                        </h2>
+                        <div className="flex flex-wrap gap-2.5">
+                          {relatedCategorySlugs.map((catSlug) => {
+                            const cat = getCategoryBySlug(catSlug);
+                            if (!cat) return null;
+                            return (
+                              <a
+                                key={cat.slug}
+                                href={getPathForPage(cat.slug)}
+                                onClick={(e) => {
+                                  e.preventDefault();
+                                  onNavigate(cat.slug);
+                                }}
+                                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1C293B] border border-[#263449] hover:border-[#10B981] text-xs sm:text-sm font-semibold text-white transition-colors"
+                              >
+                                <span>{cat.title}</span>
+                                <ArrowRight className="w-3.5 h-3.5 text-[#10B981]" aria-hidden="true" />
+                              </a>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {article.internalLinks && article.internalLinks.length > 0 && (
+                      <div className="space-y-2.5">
+                        <h3 className="font-display text-sm font-bold text-white">
+                          Recommended FinovaX Resources
+                        </h3>
+                        <ul className="space-y-2">
+                          {article.internalLinks.map((link) => {
+                            const targetPage = parseLocationToPage(link.targetPath, '');
+                            return (
+                              <li key={`${link.targetPath}-${link.label}`} className="text-xs sm:text-sm">
+                                <a
+                                  href={link.targetPath}
+                                  onClick={(e) => {
+                                    if (targetPage !== 'not-found') {
+                                      e.preventDefault();
+                                      onNavigate(targetPage);
+                                    }
+                                  }}
+                                  className="text-[#10B981] font-semibold hover:underline"
+                                >
+                                  {link.label}
+                                </a>
+                                {link.reason && (
+                                  <span className="text-[#94A3B8]"> — {link.reason}</span>
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    )}
                   </div>
                 )}
 

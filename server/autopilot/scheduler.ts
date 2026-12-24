@@ -239,6 +239,9 @@ export async function runAutopilotCycle(options: {
           (q) =>
             q.status === 'queued' &&
             q.freshnessStatus !== 'stale' &&
+            q.freshnessStatus !== 'unknown' &&
+            Number.isFinite(Date.parse(q.publishedAt)) &&
+            (!q.nextRetryAt || Date.parse(q.nextRetryAt) <= Date.now()) &&
             (q.relevanceScore === undefined || q.relevanceScore >= 65) &&
             !q.rejectionReason
         );
@@ -302,7 +305,10 @@ export async function runAutopilotCycle(options: {
               }
             } catch (err) {
               const msg = err instanceof Error ? err.message : String(err);
-              candidate.status = 'failed';
+              candidate.status = 'queued';
+              candidate.retryCount = (candidate.retryCount ?? 0) + 1;
+              const retryDelayMs = Math.min(6 * 60 * 60 * 1000, 5 * 60 * 1000 * 2 ** Math.min(candidate.retryCount - 1, 6));
+              candidate.nextRetryAt = new Date(Date.now() + retryDelayMs).toISOString();
               candidate.error = msg;
               failedJobsCount += 1;
               errors.push(`AI Draft failed for "${candidate.headline.slice(0, 60)}": ${msg}`);

@@ -79,7 +79,17 @@ async function runRegressions() {
     runAutopilotCycle,
     isSchedulerRunning,
     syncOfferStatesWithStore,
+    isRetryDue,
+    getNextRetryMetadata,
   } = await import('../server/autopilot/scheduler.ts');
+
+  const retryNow = Date.now();
+  assert.equal(isRetryDue(null, retryNow), true);
+  assert.equal(isRetryDue('not-a-date', retryNow), true, 'Malformed retry timestamps must not strand queued work');
+  assert.equal(isRetryDue(new Date(retryNow + 60_000).toISOString(), retryNow), false);
+  assert.deepEqual(getNextRetryMetadata(undefined), { retryCount: 1, delayMs: 5 * 60 * 1000 });
+  assert.deepEqual(getNextRetryMetadata(-3), { retryCount: 1, delayMs: 5 * 60 * 1000 });
+  assert.equal(getNextRetryMetadata(99).delayMs, 320 * 60 * 1000);
 
   type DraftType = import('../server/autopilot/types.ts').AutopilotArticleDraft;
   type StoreType = import('../server/autopilot/types.ts').AutopilotStoreState;

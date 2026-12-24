@@ -287,6 +287,24 @@ async function runTopicRelevanceTests() {
   const staleCheck = evaluateTopicFreshness(new Date(Date.now() - 420 * 86_400_000).toISOString());
   assert.equal(staleCheck.freshnessStatus, 'stale');
 
+  const unknownDateCheck = evaluateTopicFreshness('');
+  assert.equal(unknownDateCheck.freshnessStatus, 'unknown', 'Missing publication dates must remain unknown');
+  assert.equal(unknownDateCheck.freshnessDays, null, 'Unknown dates must not receive an invented age');
+  const unknownDateEval = evaluateTopicRelevance(
+    'Federal Reserve Updates Consumer Credit Card APR and Personal Loan Rate Data',
+    'Quarterly consumer credit release with APR data for U.S. households.',
+    'Federal Reserve',
+    'https://www.federalreserve.gov/releases/g19/current/',
+    'official-gov',
+    ''
+  );
+  assert.equal(unknownDateEval.freshnessStatus, 'unknown');
+  assert.equal(
+    unknownDateEval.detectedSignals.some((signal) => signal.startsWith('freshness:')),
+    false,
+    'Unknown publication dates must not receive a freshness bonus'
+  );
+
   const staleEval = evaluateTopicRelevance(
     'CFPB Finalizes Credit Card Late Fee Cap Rule',
     'Credit card issuers face new late fee restrictions protecting U.S. cardholders.',

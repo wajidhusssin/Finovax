@@ -26,8 +26,9 @@ export function tokenizeTitle(text: string): Set<string> {
 }
 
 export function computeTitleSimilarity(titleA: string, titleB: string): number {
-  const aNorm = titleA.toLowerCase().trim();
-  const bNorm = titleB.toLowerCase().trim();
+  // Legacy/imported article records may contain missing titles; treat them as non-matches.
+  const aNorm = typeof titleA === 'string' ? titleA.toLowerCase().trim() : '';
+  const bNorm = typeof titleB === 'string' ? titleB.toLowerCase().trim() : '';
   if (!aNorm || !bNorm) return 0;
   if (aNorm === bNorm) return 1;
 
@@ -88,7 +89,7 @@ export function findClosestDuplicate(
     ...store.drafts
       .filter((d) => d.id !== excludeDraftId && d.status !== 'Rejected')
       .map((d) => d.title),
-  ];
+  ].filter((title): title is string => typeof title === 'string' && title.trim().length > 0);
 
   for (const existingTitle of comparisonPool) {
     const score = computeTitleSimilarity(candidateTitle, existingTitle);

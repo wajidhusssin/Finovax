@@ -730,6 +730,34 @@ async function runRegressions() {
       'An unrecognized secondary citation must block despite a trusted primary source'
     );
 
+    // A configured provider subdomain must not implicitly trust its parent domain.
+    const providerParentDomainDraft = makeMockAiDraft(seoStore, {
+      id: 'reg-provider-parent-domain',
+      slug: 'reg-provider-parent-domain-guide',
+      sourceReferences: [{
+        title: 'Provider Terms',
+        publisher: 'Configured Provider',
+        url: 'https://trusted-provider.example/terms',
+        publishedAt: nowIso,
+      }],
+      sourcePublishedAt: nowIso,
+      offerMeta: {
+        providerName: 'Configured Provider',
+        productName: 'Example Product',
+        companyUrl: 'https://offers.trusted-provider.example',
+        offerLandingUrl: 'https://offers.trusted-provider.example/product',
+        affiliateTrackingUrl: null,
+        ctaLabel: 'Review details',
+        disclosureText: 'Advertising disclosure.',
+      },
+      qualityCheck: undefined,
+    });
+    assert.equal(providerParentDomainDraft.qualityCheck.passed, false);
+    assert.ok(
+      providerParentDomainDraft.qualityCheck.blockingIssues.some((issue) => /every cited source.*recognized domain/i.test(issue)),
+      'A parent domain must not be trusted solely because a configured provider host is its subdomain'
+    );
+
     // Canonical path, tags, and seoMetadata preservation without ownerId leak
     const pubSeoDraft = {
       ...compliantDraft,

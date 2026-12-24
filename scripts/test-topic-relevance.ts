@@ -40,10 +40,17 @@ async function runTopicRelevanceTests() {
       determineSourceReliabilityTier,
       MINIMUM_CONSUMER_RELEVANCE_SCORE,
     } = await import('../server/autopilot/topicRelevance.ts');
-    const { normalizeDateIso } = await import('../server/autopilot/feedMonitor.ts');
+    const { normalizeDateIso, parseTreasuryFiscalRatesJson } = await import('../server/autopilot/feedMonitor.ts');
     assert.equal(normalizeDateIso(''), '', 'Missing feed date must remain empty');
     assert.equal(normalizeDateIso('not-a-date'), '', 'Invalid feed date must remain empty');
     assert.ok(Number.isFinite(Date.parse(normalizeDateIso('2026-12-20T00:00:00Z'))));
+    const undatedTreasuryItems = parseTreasuryFiscalRatesJson(
+      JSON.stringify({ data: [{ security_desc: 'Treasury Bill', avg_interest_rate_amt: '4.5' }] }),
+      'https://fiscaldata.treasury.gov/datasets/average-interest-rates-treasury-securities/',
+      'Banking and Savings'
+    );
+    assert.equal(undatedTreasuryItems[0].publishedAt, '', 'Missing Treasury dates must not be replaced with today');
+    assert.equal(undatedTreasuryItems[0].freshnessStatus, 'unknown');
 
   // TEST 1: Source Reliability Tier Assessment
   console.log('\n[1/6] Testing Source Reliability Tier Assessment...');

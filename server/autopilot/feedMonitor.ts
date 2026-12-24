@@ -215,12 +215,9 @@ function extractAtomLink(block: string): string {
 }
 
 function normalizeDateIso(raw: string): string {
-  if (!raw) return new Date().toISOString();
-  const ms = Date.parse(raw);
-  if (Number.isFinite(ms)) {
-    return new Date(ms).toISOString();
-  }
-  return new Date().toISOString();
+  if (!raw || !String(raw).trim()) return '';
+  const ms = Date.parse(String(raw).trim());
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : '';
 }
 
 function parseRssOrAtom(

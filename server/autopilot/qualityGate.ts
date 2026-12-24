@@ -395,7 +395,7 @@ export function runQualityAndSafetyAudit(
     const ageDays = Number.isFinite(publishedMs)
       ? (nowMs - publishedMs) / (1000 * 60 * 60 * 24)
       : Number.NaN;
-    return Number.isFinite(publishedMs) && ageDays >= -1 && ageDays <= 365;
+    return Number.isFinite(publishedMs) && ageDays >= 0 && ageDays <= 365;
   });
   const dateOk = sourceReferences.length > 0 && sourceDateResults.every(Boolean);
   const datedSourceCount = sourceDateResults.filter(Boolean).length;

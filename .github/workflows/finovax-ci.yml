@@ -1,0 +1,51 @@
+name: FinovaX CI
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "**"
+      - ".github/workflows/finovax-ci.yml"
+  push:
+    branches:
+      - main
+      - "fix/autopilot-content-safety"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: finovax-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    name: Typecheck, build, and autopilot regression tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+
+      - name: TypeScript validation
+        run: bun run lint
+
+      - name: Production build
+        run: bun run build
+
+      - name: Autopilot regression tests
+        run: bun run test:regressions
+
+      - name: Topic relevance and freshness tests
+        run: bun run test:relevance

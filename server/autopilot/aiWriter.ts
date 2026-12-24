@@ -252,8 +252,7 @@ STRICT EDITORIAL, E-E-A-T, YMYL & STRUCTURE RULES:
         errStr.includes('resource_exhausted') ||
         errStr.includes('exceeded')
       ) {
-        console.warn(`[AIWriter] Rate limit or quota exhausted (${lastError.message}). Using resilient offline fallback generator.`);
-        return generateFallbackArticleFromResearchItem(item, relatedItems, store);
+        throw new Error(`Gemini quota or rate limit prevented article generation: ${lastError.message}`);
       }
       if (i < modelAttempts.length - 1) {
         await new Promise((r) => setTimeout(r, 1200));
@@ -262,8 +261,7 @@ STRICT EDITORIAL, E-E-A-T, YMYL & STRUCTURE RULES:
   }
 
   if (!rawText.trim()) {
-    console.warn(`[AIWriter] API generation failed (${lastError?.message || 'unknown'}). Using resilient offline fallback generator.`);
-    return generateFallbackArticleFromResearchItem(item, relatedItems, store);
+    throw lastError || new Error('Gemini article generation failed without a response.');
   }
 
   let parsed: GeneratedArticlePayload;
@@ -427,148 +425,5 @@ STRICT EDITORIAL, E-E-A-T, YMYL & STRUCTURE RULES:
     firestoreSyncedAt: null,
     autoPublished: false,
     failureNote: null,
-  };
-}
-
-function generateFallbackArticleFromResearchItem(
-  item: ResearchItem,
-  relatedItems: ResearchItem[],
-  store: AutopilotStore
-): AutopilotArticleDraft {
-  const category = item.suggestedCategory;
-  const categorySlug = CATEGORY_LABEL_TO_SLUG[category];
-  const nowIso = new Date().toISOString();
-  const draftId = `ap-fb-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-  const cleanSlug = buildSafeSlug(item.headline, item.headline);
-  const canonicalPath = `/blog/${cleanSlug}`;
-
-  const title = `Consumer Insights: ${item.headline.slice(0, 160)}`;
-  const seoTitle = `${title} | FinovaX Financial Guide`;
-  const seoDescription = item.summarySnippet.slice(0, 155);
-  const excerpt = item.summarySnippet.slice(0, 300);
-
-  const bodyMarkdown = `## Understanding ${item.sourceOrg}'s Update
-
-${item.summarySnippet}
-
-Everyday U.S. households and consumers should review how this update impacts household budgeting, credit management, or financial planning.
-
-## Key Considerations for Consumers
-
-- **Review Official Documentation:** Always verify current terms and updates directly via official agency portals or licensed institutions.
-- **Evaluate Household Impact:** Assess your debt-to-income ratio, emergency savings, or borrowing costs before making financial decisions.
-- **Consumer Protection:** Ensure all financial products or services adhere to federal disclosures and consumer rights regulations.
-
-## Illustrative Example
-
-Consider a household reviewing a 5.25% baseline benchmark rate or benchmark fee adjustment. Understanding compounding interest, amortized repayment schedules, and potential fee structures ensures better long-term financial health.
-
-## Summary & Next Steps
-
-FinovaX provides educational resources for informational purposes only. Consult licensed financial professionals and official sources (${item.sourceOrg}) to confirm exact terms and eligibility.`;
-
-  const keyTakeaways = [
-    `Official announcement issued by ${item.sourceOrg}.`,
-    `Focuses on consumer financial guidance and regulatory updates.`,
-    `Educational overview for U.S. households and consumers.`,
-    `Always verify exact requirements directly with licensed institutions.`,
-  ];
-
-  const faqs = [
-    {
-      question: `What does this update from ${item.sourceOrg} mean for consumers?`,
-      answer: `It provides updated consumer guidance and regulatory context regarding ${item.suggestedCategory.toLowerCase()}.`,
-    },
-    {
-      question: `How should everyday households respond?`,
-      answer: `Review household budgets, verify terms with official institutions, and maintain adequate emergency savings.`,
-    },
-  ];
-
-  const sourceReferences = [
-    {
-      title: item.headline,
-      publisher: item.sourceOrg,
-      url: item.sourceUrl,
-      publishedAt: item.publishedAt.slice(0, 10),
-    },
-    ...relatedItems.slice(0, 2).map((rel) => ({
-      title: rel.headline,
-      publisher: rel.sourceOrg,
-      url: rel.sourceUrl,
-      publishedAt: rel.publishedAt.slice(0, 10),
-    })),
-  ];
-
-  const qualityCheck = runQualityAndSafetyAudit(
-    {
-      id: draftId,
-      title,
-      seoTitle,
-      seoDescription,
-      excerpt,
-      bodyMarkdown,
-      faqs,
-      keyTakeaways,
-      sourceReferences,
-      sourcePublishedAt: item.publishedAt,
-      keywords: [category, item.sourceOrg],
-      internalLinks: [],
-    },
-    store,
-    store.settings.minQualityScore
-  );
-
-  return {
-    id: draftId,
-    sourceType: 'ai',
-    researchItemId: item.id,
-    firestoreArticleId: null,
-    slug: cleanSlug,
-    canonicalPath,
-    title,
-    seoTitle,
-    seoDescription,
-    keywords: [category, item.sourceOrg, 'consumer finance'],
-    tags: [category, 'FinovaX Insights'],
-    seoMetadata: {
-      searchIntent: 'informational',
-      primaryKeyword: category,
-      secondaryKeywords: ['consumer protection', 'financial education'],
-      semanticTerms: ['regulatory update', 'U.S. households'],
-      canonicalPath,
-      headingOutline: [
-        { level: 2, text: `Understanding ${item.sourceOrg}'s Update` },
-        { level: 2, text: 'Key Considerations for Consumers' },
-        { level: 2, text: 'Illustrative Example' },
-        { level: 2, text: 'Summary & Next Steps' },
-      ],
-      faqSchemaEligible: true,
-      articleSchemaEligible: true,
-      imageRecommendation: 'Professional financial education graphic outlining consumer steps.',
-    },
-    categoryLabel: category,
-    categorySlug,
-    readTime: '5 min read',
-    excerpt,
-    bodyMarkdown,
-    keyTakeaways,
-    faqs,
-    sourceReferences,
-    internalLinks: [],
-    qualityCheck,
-    status: store.settings.mode === 'Manual' ? 'Draft' : 'Awaiting Approval',
-    modeCreated: store.settings.mode,
-    scheduleSlotKey: null,
-    scheduledFor: null,
-    publishedAt: null,
-    expiresAt: null,
-    sourcePublishedAt: item.publishedAt,
-    sourceUrlHash: item.sourceUrlHash || computeSourceUrlHash(item.sourceUrl),
-    createdAt: nowIso,
-    updatedAt: nowIso,
-    firestoreSyncedAt: null,
-    autoPublished: false,
-    failureNote: 'Generated via resilient offline template due to temporary Gemini API rate limit or quota limits.',
   };
 }

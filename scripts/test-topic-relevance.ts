@@ -40,6 +40,17 @@ async function runTopicRelevanceTests() {
       determineSourceReliabilityTier,
       MINIMUM_CONSUMER_RELEVANCE_SCORE,
     } = await import('../server/autopilot/topicRelevance.ts');
+    const { normalizeDateIso, parseTreasuryFiscalRatesJson } = await import('../server/autopilot/feedMonitor.ts');
+    assert.equal(normalizeDateIso(''), '', 'Missing feed date must remain empty');
+    assert.equal(normalizeDateIso('not-a-date'), '', 'Invalid feed date must remain empty');
+    assert.ok(Number.isFinite(Date.parse(normalizeDateIso('2026-12-20T00:00:00Z'))));
+    const undatedTreasuryItems = parseTreasuryFiscalRatesJson(
+      JSON.stringify({ data: [{ security_desc: 'Treasury Bill', avg_interest_rate_amt: '4.5' }] }),
+      'https://fiscaldata.treasury.gov/datasets/average-interest-rates-treasury-securities/',
+      'Banking and Savings'
+    );
+    assert.equal(undatedTreasuryItems[0].publishedAt, '', 'Missing Treasury dates must not be replaced with today');
+    assert.equal(undatedTreasuryItems[0].freshnessStatus, 'unknown');
 
   // TEST 1: Source Reliability Tier Assessment
   console.log('\n[1/6] Testing Source Reliability Tier Assessment...');
@@ -286,6 +297,24 @@ async function runTopicRelevanceTests() {
   assert.equal(agingCheck.freshnessStatus, 'aging');
   const staleCheck = evaluateTopicFreshness(new Date(Date.now() - 420 * 86_400_000).toISOString());
   assert.equal(staleCheck.freshnessStatus, 'stale');
+
+  const unknownDateCheck = evaluateTopicFreshness('');
+  assert.equal(unknownDateCheck.freshnessStatus, 'unknown', 'Missing publication dates must remain unknown');
+  assert.equal(unknownDateCheck.freshnessDays, null, 'Unknown dates must not receive an invented age');
+  const unknownDateEval = evaluateTopicRelevance(
+    'Federal Reserve Updates Consumer Credit Card APR and Personal Loan Rate Data',
+    'Quarterly consumer credit release with APR data for U.S. households.',
+    'Federal Reserve',
+    'https://www.federalreserve.gov/releases/g19/current/',
+    'official-gov',
+    ''
+  );
+  assert.equal(unknownDateEval.freshnessStatus, 'unknown');
+  assert.equal(
+    unknownDateEval.detectedSignals.some((signal) => signal.startsWith('freshness:')),
+    false,
+    'Unknown publication dates must not receive a freshness bonus'
+  );
 
   const staleEval = evaluateTopicRelevance(
     'CFPB Finalizes Credit Card Late Fee Cap Rule',

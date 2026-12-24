@@ -79,7 +79,17 @@ async function runRegressions() {
     runAutopilotCycle,
     isSchedulerRunning,
     syncOfferStatesWithStore,
+    isRetryDue,
+    getNextRetryMetadata,
   } = await import('../server/autopilot/scheduler.ts');
+
+  const retryNow = Date.now();
+  assert.equal(isRetryDue(null, retryNow), true);
+  assert.equal(isRetryDue('not-a-date', retryNow), true, 'Malformed retry timestamps must not strand queued work');
+  assert.equal(isRetryDue(new Date(retryNow + 60_000).toISOString(), retryNow), false);
+  assert.deepEqual(getNextRetryMetadata(undefined), { retryCount: 1, delayMs: 5 * 60 * 1000 });
+  assert.deepEqual(getNextRetryMetadata(-3), { retryCount: 1, delayMs: 5 * 60 * 1000 });
+  assert.equal(getNextRetryMetadata(99).delayMs, 320 * 60 * 1000);
 
   type DraftType = import('../server/autopilot/types.ts').AutopilotArticleDraft;
   type StoreType = import('../server/autopilot/types.ts').AutopilotStoreState;
@@ -635,6 +645,147 @@ async function runRegressions() {
     assert.equal(claimDraft.qualityCheck.passed, false);
     assert.ok(claimDraft.qualityCheck.overallScore < 85);
     assert.ok(claimDraft.qualityCheck.blockingIssues.length >= 1);
+
+    const nowIso = new Date().toISOString();
+
+    // Weak HTTPS domains are not accepted as credible financial sources.
+    const weakSourceDraft = makeMockAiDraft(seoStore, {
+      id: 'reg-weak-source',
+      slug: 'reg-weak-source-guide',
+      sourceReferences: [{
+        title: 'Personal Finance Update',
+        publisher: 'Unverified Finance Blog',
+        url: 'https://example.com/personal-finance-update',
+        publishedAt: nowIso,
+      }],
+      sourcePublishedAt: nowIso,
+      qualityCheck: undefined,
+    });
+    assert.equal(weakSourceDraft.qualityCheck.passed, false);
+    assert.ok(
+      weakSourceDraft.qualityCheck.blockingIssues.some((issue) => /credible|source/i.test(issue)),
+      'Unrecognized HTTPS source must be blocked'
+    );
+
+    // A trusted domain does not make an undated source publishable.
+    const undatedSourceDraft = makeMockAiDraft(seoStore, {
+      id: 'reg-undated-source',
+      slug: 'reg-undated-source-guide',
+      sourceReferences: [{
+        title: 'CFPB Guidance',
+        publisher: 'Consumer Financial Protection Bureau',
+        url: 'https://www.consumerfinance.gov/about-us/newsroom/',
+        publishedAt: '',
+      }],
+      sourcePublishedAt: null,
+      qualityCheck: undefined,
+    });
+    assert.equal(undatedSourceDraft.qualityCheck.passed, false);
+    assert.ok(
+      undatedSourceDraft.qualityCheck.blockingIssues.some((issue) => /publication date/i.test(issue)),
+      'Missing source date must be a blocking issue'
+    );
+
+    // A future-dated source must not pass the publication-date gate.
+    const futureSourceDraft = makeMockAiDraft(seoStore, {
+      id: 'reg-future-source-date',
+      slug: 'reg-future-source-date-guide',
+      sourceReferences: [{
+        title: 'Future CFPB Guidance',
+        publisher: 'Consumer Financial Protection Bureau',
+        url: 'https://www.consumerfinance.gov/about-us/newsroom/',
+        publishedAt: new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString(),
+      }],
+      sourcePublishedAt: nowIso,
+      qualityCheck: undefined,
+    });
+    assert.equal(futureSourceDraft.qualityCheck.passed, false);
+    assert.ok(
+      futureSourceDraft.qualityCheck.blockingIssues.some((issue) => /publication date/i.test(issue)),
+      'A future-dated citation must block publication'
+    );
+
+    // A current article-level date must not mask an undated secondary citation.
+    const mixedSourceDatesDraft = makeMockAiDraft(seoStore, {
+      id: 'reg-mixed-source-dates',
+      slug: 'reg-mixed-source-dates-guide',
+      sourceReferences: [
+        {
+          title: 'CFPB Guidance',
+          publisher: 'Consumer Financial Protection Bureau',
+          url: 'https://www.consumerfinance.gov/about-us/newsroom/',
+          publishedAt: nowIso,
+        },
+        {
+          title: 'Additional CFPB Guidance',
+          publisher: 'Consumer Financial Protection Bureau',
+          url: 'https://www.consumerfinance.gov/rules-policy/',
+          publishedAt: '',
+        },
+      ],
+      sourcePublishedAt: nowIso,
+      qualityCheck: undefined,
+    });
+    assert.equal(mixedSourceDatesDraft.qualityCheck.passed, false);
+    assert.ok(
+      mixedSourceDatesDraft.qualityCheck.blockingIssues.some((issue) => /every cited source.*publication date/i.test(issue)),
+      'An undated secondary citation must block even when the article-level date is current'
+    );
+
+    // A recognized primary source must not mask an unrecognized secondary citation.
+    const mixedSourceTrustDraft = makeMockAiDraft(seoStore, {
+      id: 'reg-mixed-source-trust',
+      slug: 'reg-mixed-source-trust-guide',
+      sourceReferences: [
+        {
+          title: 'CFPB Guidance',
+          publisher: 'Consumer Financial Protection Bureau',
+          url: 'https://www.consumerfinance.gov/about-us/newsroom/',
+          publishedAt: nowIso,
+        },
+        {
+          title: 'Additional Finance Commentary',
+          publisher: 'Unverified Finance Blog',
+          url: 'https://example.com/additional-commentary',
+          publishedAt: nowIso,
+        },
+      ],
+      sourcePublishedAt: nowIso,
+      qualityCheck: undefined,
+    });
+    assert.equal(mixedSourceTrustDraft.qualityCheck.passed, false);
+    assert.ok(
+      mixedSourceTrustDraft.qualityCheck.blockingIssues.some((issue) => /every cited source.*recognized domain/i.test(issue)),
+      'An unrecognized secondary citation must block despite a trusted primary source'
+    );
+
+    // A configured provider subdomain must not implicitly trust its parent domain.
+    const providerParentDomainDraft = makeMockAiDraft(seoStore, {
+      id: 'reg-provider-parent-domain',
+      slug: 'reg-provider-parent-domain-guide',
+      sourceReferences: [{
+        title: 'Provider Terms',
+        publisher: 'Configured Provider',
+        url: 'https://trusted-provider.example/terms',
+        publishedAt: nowIso,
+      }],
+      sourcePublishedAt: nowIso,
+      offerMeta: {
+        providerName: 'Configured Provider',
+        productName: 'Example Product',
+        companyUrl: 'https://offers.trusted-provider.example',
+        offerLandingUrl: 'https://offers.trusted-provider.example/product',
+        affiliateTrackingUrl: null,
+        ctaLabel: 'Review details',
+        disclosureText: 'Advertising disclosure.',
+      },
+      qualityCheck: undefined,
+    });
+    assert.equal(providerParentDomainDraft.qualityCheck.passed, false);
+    assert.ok(
+      providerParentDomainDraft.qualityCheck.blockingIssues.some((issue) => /every cited source.*recognized domain/i.test(issue)),
+      'A parent domain must not be trusted solely because a configured provider host is its subdomain'
+    );
 
     // Canonical path, tags, and seoMetadata preservation without ownerId leak
     const pubSeoDraft = {

@@ -78,6 +78,8 @@ export interface ResearchQueueItem {
   freshnessStatus?: 'fresh' | 'aging' | 'stale' | 'unknown';
   freshnessDays?: number | null;
   researchNotes?: string | null;
+  retryCount?: number;
+  nextRetryAt?: string | null;
 }
 
 export interface SourceReference {

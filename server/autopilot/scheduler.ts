@@ -84,6 +84,26 @@ export function isSchedulerRunning(): boolean {
   return activeRunPromise !== null;
 }
 
+export function isRetryDue(nextRetryAt: string | null | undefined, nowMs = Date.now()): boolean {
+  if (!nextRetryAt) return true;
+  const retryAtMs = Date.parse(nextRetryAt);
+  // Corrupt legacy metadata must not permanently strand a queued item.
+  return !Number.isFinite(retryAtMs) || retryAtMs <= nowMs;
+}
+
+export function getNextRetryMetadata(retryCount?: number): { retryCount: number; delayMs: number } {
+  const safeRetryCount =
+    Number.isSafeInteger(retryCount) && (retryCount as number) >= 0
+      ? (retryCount as number)
+      : 0;
+  const nextRetryCount = safeRetryCount + 1;
+  const delayMs = Math.min(
+    6 * 60 * 60 * 1000,
+    5 * 60 * 1000 * 2 ** Math.min(nextRetryCount - 1, 6)
+  );
+  return { retryCount: nextRetryCount, delayMs };
+}
+
 export async function runAutopilotCycle(options: {
   trigger: 'manual' | 'scheduled' | 'item-action';
   discoverOnly?: boolean;
@@ -239,6 +259,9 @@ export async function runAutopilotCycle(options: {
           (q) =>
             q.status === 'queued' &&
             q.freshnessStatus !== 'stale' &&
+            q.freshnessStatus !== 'unknown' &&
+            Number.isFinite(Date.parse(q.publishedAt)) &&
+            isRetryDue(q.nextRetryAt) &&
             (q.relevanceScore === undefined || q.relevanceScore >= 65) &&
             !q.rejectionReason
         );
@@ -302,7 +325,10 @@ export async function runAutopilotCycle(options: {
               }
             } catch (err) {
               const msg = err instanceof Error ? err.message : String(err);
-              candidate.status = 'failed';
+              candidate.status = 'queued';
+              const retry = getNextRetryMetadata(candidate.retryCount);
+              candidate.retryCount = retry.retryCount;
+              candidate.nextRetryAt = new Date(Date.now() + retry.delayMs).toISOString();
               candidate.error = msg;
               failedJobsCount += 1;
               errors.push(`AI Draft failed for "${candidate.headline.slice(0, 60)}": ${msg}`);

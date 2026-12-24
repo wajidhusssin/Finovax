@@ -26,8 +26,9 @@ export function tokenizeTitle(text: string): Set<string> {
 }
 
 export function computeTitleSimilarity(titleA: string, titleB: string): number {
-  const aNorm = titleA.toLowerCase().trim();
-  const bNorm = titleB.toLowerCase().trim();
+  // Legacy/imported article records may contain missing titles; treat them as non-matches.
+  const aNorm = typeof titleA === 'string' ? titleA.toLowerCase().trim() : '';
+  const bNorm = typeof titleB === 'string' ? titleB.toLowerCase().trim() : '';
   if (!aNorm || !bNorm) return 0;
   if (aNorm === bNorm) return 1;
 
@@ -88,7 +89,7 @@ export function findClosestDuplicate(
     ...store.drafts
       .filter((d) => d.id !== excludeDraftId && d.status !== 'Rejected')
       .map((d) => d.title),
-  ];
+  ].filter((title): title is string => typeof title === 'string' && title.trim().length > 0);
 
   for (const existingTitle of comparisonPool) {
     const score = computeTitleSimilarity(candidateTitle, existingTitle);
@@ -192,9 +193,11 @@ export function extractMarkdownHeadingOutline(
   title: string,
   bodyMarkdown: string
 ): HeadingHierarchyResult {
+  const safeTitle = typeof title === 'string' ? title.trim() : '';
+  const safeBodyMarkdown = typeof bodyMarkdown === 'string' ? bodyMarkdown : '';
   const outline: { level: 'H1' | 'H2' | 'H3'; text: string }[] = [];
-  if (title.trim()) {
-    outline.push({ level: 'H1', text: title.trim() });
+  if (safeTitle) {
+    outline.push({ level: 'H1', text: safeTitle });
   }
 
   let hasInlineH1 = false;
@@ -204,7 +207,7 @@ export function extractMarkdownHeadingOutline(
   let lastLevel = 1; // H1 is article title
   const issues: string[] = [];
 
-  for (const rawLine of bodyMarkdown.split(/\r?\n/)) {
+  for (const rawLine of safeBodyMarkdown.split(/\r?\n/)) {
     const line = rawLine.trim();
     const match = /^(#{1,6})\s+(.+)$/.exec(line);
     if (!match) continue;
@@ -336,41 +339,77 @@ export function runQualityAndSafetyAudit(
   const blockingIssues: string[] = [];
 
   // 1. Source reliability & freshness (Pillar 1: max 15)
+  const recognizedMediaDomains = new Set([
+    'apnews.com', 'reuters.com', 'wsj.com', 'nytimes.com', 'washingtonpost.com',
+    'cnbc.com', 'bloomberg.com', 'marketwatch.com', 'usatoday.com', 'pbs.org',
+    'npr.org', 'abcnews.go.com', 'cbsnews.com', 'nbcnews.com', 'fortune.com',
+    'bankrate.com', 'nerdwallet.com', 'consumerreports.org'
+  ]);
+  const hostMatches = (host: string, domain: string) =>
+    host === domain || host.endsWith(`.${domain}`);
+  const providerHosts = new Set<string>();
+  if (draft.offerMeta) {
+    for (const rawUrl of [draft.offerMeta.companyUrl, draft.offerMeta.offerLandingUrl]) {
+      try { providerHosts.add(new URL(rawUrl).hostname.toLowerCase()); } catch { /* invalid offer URL is rejected elsewhere */ }
+    }
+  }
   const validSources = (draft.sourceReferences || []).filter((ref) => {
     try {
       const u = new URL(ref.url);
-      return u.protocol === 'https:' && Boolean(ref.title.trim()) && Boolean(ref.publisher.trim());
+      if (u.protocol !== 'https:' || !ref.title.trim() || !ref.publisher.trim()) return false;
+      const host = u.hostname.toLowerCase();
+      const officialDomain = host === 'gov' || host.endsWith('.gov') ||
+        host === 'finra.org' || host.endsWith('.finra.org') ||
+        host === 'investor.gov' || host.endsWith('.investor.gov') ||
+        host === 'naic.org' || host.endsWith('.naic.org');
+      const recognizedMedia = [...recognizedMediaDomains].some((domain) => hostMatches(host, domain));
+      const ownerProvidedPrimaryOfferSource = [...providerHosts].some((domain) => hostMatches(host, domain));
+      return officialDomain || recognizedMedia || ownerProvidedPrimaryOfferSource;
     } catch {
       return false;
     }
   });
-  const hasReliableSource = validSources.length >= 1;
+  const sourceReferences = draft.sourceReferences || [];
+  // Every citation must independently pass the trust and URL checks; one good
+  // primary source must not mask an untrusted secondary reference.
+  const hasReliableSource =
+    sourceReferences.length >= 1 && validSources.length === sourceReferences.length;
   checks.push({
     id: 'source-reliability',
     label: 'Source Reliability & Valid URLs',
     passed: hasReliableSource,
     detail: hasReliableSource
       ? `${validSources.length} verified HTTPS source reference(s) attached.`
-      : 'Missing valid HTTPS source citation.',
+      : 'One or more source references are missing, invalid, or outside the approved source domains.',
   });
   if (!hasReliableSource) {
-    blockingIssues.push('No valid HTTPS official or reputable source reference attached.');
+    blockingIssues.push('Every cited source must use a valid HTTPS URL from an official or reputable recognized domain.');
   }
 
-  const refDateRaw = draft.sourcePublishedAt || validSources[0]?.publishedAt || '';
-  const refMs = Date.parse(refDateRaw);
-  const ageDays = Number.isFinite(refMs) ? (Date.now() - refMs) / (1000 * 60 * 60 * 24) : 999;
-  const dateOk = Number.isFinite(refMs) && ageDays <= 365;
+  // Validate publication dates on each citation. The article-level date is
+  // metadata only and must never make an undated secondary citation appear verified.
+  const nowMs = Date.now();
+  const sourceDateResults = sourceReferences.map((ref) => {
+    const publishedAt = typeof ref.publishedAt === 'string' ? ref.publishedAt.trim() : '';
+    const publishedMs = publishedAt ? Date.parse(publishedAt) : Number.NaN;
+    const ageDays = Number.isFinite(publishedMs)
+      ? (nowMs - publishedMs) / (1000 * 60 * 60 * 24)
+      : Number.NaN;
+    return Number.isFinite(publishedMs) && ageDays >= 0 && ageDays <= 365;
+  });
+  const dateOk = sourceReferences.length > 0 && sourceDateResults.every(Boolean);
+  const datedSourceCount = sourceDateResults.filter(Boolean).length;
   checks.push({
     id: 'date-freshness',
     label: 'Publication Date Verification',
     passed: dateOk,
-    detail: Number.isFinite(refMs)
-      ? `Source dated ${new Date(refMs).toISOString().slice(0, 10)} (${Math.max(0, Math.round(ageDays))} days old).`
-      : 'Source publication date could not be verified.',
+    detail: dateOk
+      ? `Publication dates verified for all ${datedSourceCount} cited source(s).`
+      : `Publication dates verified for ${datedSourceCount} of ${sourceReferences.length} cited source(s); every citation must have a valid date within the last 12 months.`,
   });
   if (!dateOk) {
-    warnings.push('Source date is older than 12 months or missing exact timestamp.');
+    blockingIssues.push('Every cited source must have a valid publication date within the last 12 months; missing, invalid, future, or stale dates block publication.');
+    warnings.push('One or more source publication dates are not sufficiently verified for publication.');
   }
   const pillarResearch = (hasReliableSource ? 12 : 0) + (dateOk ? 3 : 0);
 

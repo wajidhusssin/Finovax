@@ -686,6 +686,25 @@ async function runRegressions() {
       'Missing source date must be a blocking issue'
     );
 
+    // A future-dated source must not pass the publication-date gate.
+    const futureSourceDraft = makeMockAiDraft(seoStore, {
+      id: 'reg-future-source-date',
+      slug: 'reg-future-source-date-guide',
+      sourceReferences: [{
+        title: 'Future CFPB Guidance',
+        publisher: 'Consumer Financial Protection Bureau',
+        url: 'https://www.consumerfinance.gov/about-us/newsroom/',
+        publishedAt: new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString(),
+      }],
+      sourcePublishedAt: nowIso,
+      qualityCheck: undefined,
+    });
+    assert.equal(futureSourceDraft.qualityCheck.passed, false);
+    assert.ok(
+      futureSourceDraft.qualityCheck.blockingIssues.some((issue) => /publication date/i.test(issue)),
+      'A future-dated citation must block publication'
+    );
+
     // A current article-level date must not mask an undated secondary citation.
     const mixedSourceDatesDraft = makeMockAiDraft(seoStore, {
       id: 'reg-mixed-source-dates',

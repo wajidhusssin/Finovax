@@ -40,6 +40,10 @@ async function runTopicRelevanceTests() {
       determineSourceReliabilityTier,
       MINIMUM_CONSUMER_RELEVANCE_SCORE,
     } = await import('../server/autopilot/topicRelevance.ts');
+    const { normalizeDateIso } = await import('../server/autopilot/feedMonitor.ts');
+    assert.equal(normalizeDateIso(''), '', 'Missing feed date must remain empty');
+    assert.equal(normalizeDateIso('not-a-date'), '', 'Invalid feed date must remain empty');
+    assert.ok(Number.isFinite(Date.parse(normalizeDateIso('2026-12-20T00:00:00Z'))));
 
   // TEST 1: Source Reliability Tier Assessment
   console.log('\n[1/6] Testing Source Reliability Tier Assessment...');

@@ -363,7 +363,7 @@ export function runQualityAndSafetyAudit(
         host === 'investor.gov' || host.endsWith('.investor.gov') ||
         host === 'naic.org' || host.endsWith('.naic.org');
       const recognizedMedia = [...recognizedMediaDomains].some((domain) => hostMatches(host, domain));
-      const ownerProvidedPrimaryOfferSource = [...providerHosts].some((domain) => hostMatches(host, domain) || hostMatches(domain, host));
+      const ownerProvidedPrimaryOfferSource = [...providerHosts].some((domain) => hostMatches(host, domain));
       return officialDomain || recognizedMedia || ownerProvidedPrimaryOfferSource;
     } catch {
       return false;

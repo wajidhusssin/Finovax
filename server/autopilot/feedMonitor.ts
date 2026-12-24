@@ -214,7 +214,7 @@ function extractAtomLink(block: string): string {
   return extractTag(block, 'link') || extractTag(block, 'id');
 }
 
-function normalizeDateIso(raw: string): string {
+export function normalizeDateIso(raw: string): string {
   if (!raw || !String(raw).trim()) return '';
   const ms = Date.parse(String(raw).trim());
   return Number.isFinite(ms) ? new Date(ms).toISOString() : '';

@@ -193,9 +193,11 @@ export function extractMarkdownHeadingOutline(
   title: string,
   bodyMarkdown: string
 ): HeadingHierarchyResult {
+  const safeTitle = typeof title === 'string' ? title.trim() : '';
+  const safeBodyMarkdown = typeof bodyMarkdown === 'string' ? bodyMarkdown : '';
   const outline: { level: 'H1' | 'H2' | 'H3'; text: string }[] = [];
-  if (title.trim()) {
-    outline.push({ level: 'H1', text: title.trim() });
+  if (safeTitle) {
+    outline.push({ level: 'H1', text: safeTitle });
   }
 
   let hasInlineH1 = false;
@@ -205,7 +207,7 @@ export function extractMarkdownHeadingOutline(
   let lastLevel = 1; // H1 is article title
   const issues: string[] = [];
 
-  for (const rawLine of bodyMarkdown.split(/\r?\n/)) {
+  for (const rawLine of safeBodyMarkdown.split(/\r?\n/)) {
     const line = rawLine.trim();
     const match = /^(#{1,6})\s+(.+)$/.exec(line);
     if (!match) continue;

@@ -369,34 +369,47 @@ export function runQualityAndSafetyAudit(
       return false;
     }
   });
-  const hasReliableSource = validSources.length >= 1;
+  const sourceReferences = draft.sourceReferences || [];
+  // Every citation must independently pass the trust and URL checks; one good
+  // primary source must not mask an untrusted secondary reference.
+  const hasReliableSource =
+    sourceReferences.length >= 1 && validSources.length === sourceReferences.length;
   checks.push({
     id: 'source-reliability',
     label: 'Source Reliability & Valid URLs',
     passed: hasReliableSource,
     detail: hasReliableSource
       ? `${validSources.length} verified HTTPS source reference(s) attached.`
-      : 'Missing valid HTTPS source citation.',
+      : 'One or more source references are missing, invalid, or outside the approved source domains.',
   });
   if (!hasReliableSource) {
-    blockingIssues.push('No valid HTTPS official or reputable source reference attached.');
+    blockingIssues.push('Every cited source must use a valid HTTPS URL from an official or reputable recognized domain.');
   }
 
-  const refDateRaw = draft.sourcePublishedAt || validSources[0]?.publishedAt || '';
-  const refMs = Date.parse(refDateRaw);
-  const ageDays = Number.isFinite(refMs) ? (Date.now() - refMs) / (1000 * 60 * 60 * 24) : 999;
-  const dateOk = Number.isFinite(refMs) && ageDays >= -1 && ageDays <= 365;
+  // Validate publication dates on each citation. The article-level date is
+  // metadata only and must never make an undated secondary citation appear verified.
+  const nowMs = Date.now();
+  const sourceDateResults = sourceReferences.map((ref) => {
+    const publishedAt = typeof ref.publishedAt === 'string' ? ref.publishedAt.trim() : '';
+    const publishedMs = publishedAt ? Date.parse(publishedAt) : Number.NaN;
+    const ageDays = Number.isFinite(publishedMs)
+      ? (nowMs - publishedMs) / (1000 * 60 * 60 * 24)
+      : Number.NaN;
+    return Number.isFinite(publishedMs) && ageDays >= -1 && ageDays <= 365;
+  });
+  const dateOk = sourceReferences.length > 0 && sourceDateResults.every(Boolean);
+  const datedSourceCount = sourceDateResults.filter(Boolean).length;
   checks.push({
     id: 'date-freshness',
     label: 'Publication Date Verification',
     passed: dateOk,
-    detail: Number.isFinite(refMs)
-      ? `Source dated ${new Date(refMs).toISOString().slice(0, 10)} (${Math.max(0, Math.round(ageDays))} days old).`
-      : 'Source publication date could not be verified.',
+    detail: dateOk
+      ? `Publication dates verified for all ${datedSourceCount} cited source(s).`
+      : `Publication dates verified for ${datedSourceCount} of ${sourceReferences.length} cited source(s); every citation must have a valid date within the last 12 months.`,
   });
   if (!dateOk) {
-    blockingIssues.push('Source publication date is missing, invalid, in the future, or older than 12 months.');
-    warnings.push('Source date is not sufficiently verified for publication.');
+    blockingIssues.push('Every cited source must have a valid publication date within the last 12 months; missing, invalid, future, or stale dates block publication.');
+    warnings.push('One or more source publication dates are not sufficiently verified for publication.');
   }
   const pillarResearch = (hasReliableSource ? 12 : 0) + (dateOk ? 3 : 0);
 

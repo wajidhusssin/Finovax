@@ -674,3 +674,33 @@ export type {
   AutopilotExecutionLog,
   ResearchQueueItem,
 };
+
+
+/**
+ * Performs a read-only Firestore connectivity check. It never creates, updates, or deletes data.
+ * Only returns whether the SDK can read the private autopilot settings document.
+ */
+export async function testAdminFirestoreRead(): Promise<{
+  reachable: boolean;
+  settingsDocumentExists?: boolean;
+  error?: string;
+}> {
+  const db = getAdminFirestore();
+  if (!db) {
+    return {
+      reachable: false,
+      error: adminInitError || 'Firebase Admin SDK credentials are not configured or could not be initialized.',
+    };
+  }
+
+  try {
+    const snapshot = await db
+      .collection(FIRESTORE_AI_COLLECTIONS.aiContentSettings)
+      .doc('autopilot-config')
+      .get();
+    return { reachable: true, settingsDocumentExists: snapshot.exists };
+  } catch (err: unknown) {
+    const message = redactSensitiveText(err instanceof Error ? err.message : String(err));
+    return { reachable: false, error: message.slice(0, 240) };
+  }
+}

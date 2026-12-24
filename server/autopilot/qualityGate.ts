@@ -336,10 +336,32 @@ export function runQualityAndSafetyAudit(
   const blockingIssues: string[] = [];
 
   // 1. Source reliability & freshness (Pillar 1: max 15)
+  const recognizedMediaDomains = new Set([
+    'apnews.com', 'reuters.com', 'wsj.com', 'nytimes.com', 'washingtonpost.com',
+    'cnbc.com', 'bloomberg.com', 'marketwatch.com', 'usatoday.com', 'pbs.org',
+    'npr.org', 'abcnews.go.com', 'cbsnews.com', 'nbcnews.com', 'fortune.com',
+    'bankrate.com', 'nerdwallet.com', 'consumerreports.org'
+  ]);
+  const hostMatches = (host: string, domain: string) =>
+    host === domain || host.endsWith(`.${domain}`);
+  const providerHosts = new Set<string>();
+  if (draft.offerMeta) {
+    for (const rawUrl of [draft.offerMeta.companyUrl, draft.offerMeta.offerLandingUrl]) {
+      try { providerHosts.add(new URL(rawUrl).hostname.toLowerCase()); } catch { /* invalid offer URL is rejected elsewhere */ }
+    }
+  }
   const validSources = (draft.sourceReferences || []).filter((ref) => {
     try {
       const u = new URL(ref.url);
-      return u.protocol === 'https:' && Boolean(ref.title.trim()) && Boolean(ref.publisher.trim());
+      if (u.protocol !== 'https:' || !ref.title.trim() || !ref.publisher.trim()) return false;
+      const host = u.hostname.toLowerCase();
+      const officialDomain = host === 'gov' || host.endsWith('.gov') ||
+        host === 'finra.org' || host.endsWith('.finra.org') ||
+        host === 'investor.gov' || host.endsWith('.investor.gov') ||
+        host === 'naic.org' || host.endsWith('.naic.org');
+      const recognizedMedia = [...recognizedMediaDomains].some((domain) => hostMatches(host, domain));
+      const ownerProvidedPrimaryOfferSource = [...providerHosts].some((domain) => hostMatches(host, domain) || hostMatches(domain, host));
+      return officialDomain || recognizedMedia || ownerProvidedPrimaryOfferSource;
     } catch {
       return false;
     }
@@ -360,7 +382,7 @@ export function runQualityAndSafetyAudit(
   const refDateRaw = draft.sourcePublishedAt || validSources[0]?.publishedAt || '';
   const refMs = Date.parse(refDateRaw);
   const ageDays = Number.isFinite(refMs) ? (Date.now() - refMs) / (1000 * 60 * 60 * 24) : 999;
-  const dateOk = Number.isFinite(refMs) && ageDays <= 365;
+  const dateOk = Number.isFinite(refMs) && ageDays >= -1 && ageDays <= 365;
   checks.push({
     id: 'date-freshness',
     label: 'Publication Date Verification',
@@ -370,7 +392,8 @@ export function runQualityAndSafetyAudit(
       : 'Source publication date could not be verified.',
   });
   if (!dateOk) {
-    warnings.push('Source date is older than 12 months or missing exact timestamp.');
+    blockingIssues.push('Source publication date is missing, invalid, in the future, or older than 12 months.');
+    warnings.push('Source date is not sufficiently verified for publication.');
   }
   const pillarResearch = (hasReliableSource ? 12 : 0) + (dateOk ? 3 : 0);
 

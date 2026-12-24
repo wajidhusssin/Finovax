@@ -676,6 +676,60 @@ async function runRegressions() {
       'Missing source date must be a blocking issue'
     );
 
+    // A current article-level date must not mask an undated secondary citation.
+    const mixedSourceDatesDraft = makeMockAiDraft(seoStore, {
+      id: 'reg-mixed-source-dates',
+      slug: 'reg-mixed-source-dates-guide',
+      sourceReferences: [
+        {
+          title: 'CFPB Guidance',
+          publisher: 'Consumer Financial Protection Bureau',
+          url: 'https://www.consumerfinance.gov/about-us/newsroom/',
+          publishedAt: nowIso,
+        },
+        {
+          title: 'Additional CFPB Guidance',
+          publisher: 'Consumer Financial Protection Bureau',
+          url: 'https://www.consumerfinance.gov/rules-policy/',
+          publishedAt: '',
+        },
+      ],
+      sourcePublishedAt: nowIso,
+      qualityCheck: undefined,
+    });
+    assert.equal(mixedSourceDatesDraft.qualityCheck.passed, false);
+    assert.ok(
+      mixedSourceDatesDraft.qualityCheck.blockingIssues.some((issue) => /every cited source.*publication date/i.test(issue)),
+      'An undated secondary citation must block even when the article-level date is current'
+    );
+
+    // A recognized primary source must not mask an unrecognized secondary citation.
+    const mixedSourceTrustDraft = makeMockAiDraft(seoStore, {
+      id: 'reg-mixed-source-trust',
+      slug: 'reg-mixed-source-trust-guide',
+      sourceReferences: [
+        {
+          title: 'CFPB Guidance',
+          publisher: 'Consumer Financial Protection Bureau',
+          url: 'https://www.consumerfinance.gov/about-us/newsroom/',
+          publishedAt: nowIso,
+        },
+        {
+          title: 'Additional Finance Commentary',
+          publisher: 'Unverified Finance Blog',
+          url: 'https://example.com/additional-commentary',
+          publishedAt: nowIso,
+        },
+      ],
+      sourcePublishedAt: nowIso,
+      qualityCheck: undefined,
+    });
+    assert.equal(mixedSourceTrustDraft.qualityCheck.passed, false);
+    assert.ok(
+      mixedSourceTrustDraft.qualityCheck.blockingIssues.some((issue) => /every cited source.*recognized domain/i.test(issue)),
+      'An unrecognized secondary citation must block despite a trusted primary source'
+    );
+
     // Canonical path, tags, and seoMetadata preservation without ownerId leak
     const pubSeoDraft = {
       ...compliantDraft,

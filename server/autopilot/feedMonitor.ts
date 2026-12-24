@@ -374,7 +374,7 @@ function parseFederalRegisterJson(
   return items;
 }
 
-function parseTreasuryFiscalRatesJson(
+export function parseTreasuryFiscalRatesJson(
   jsonText: string,
   sourceUrl: string,
   fallbackCategory: FinancialCategoryLabel,
@@ -394,16 +394,18 @@ function parseTreasuryFiscalRatesJson(
     throw new Error('Unexpected U.S. Treasury Fiscal Data API format.');
   }
 
-  const latestDate = parsed.data[0]?.record_date || new Date().toISOString().slice(0, 10);
+  const latestDate = String(parsed.data[0]?.record_date || '').trim();
   const rateSummaries = parsed.data
     .slice(0, 5)
     .map((row) => `${row.security_desc || 'Treasury Security'}: ${row.avg_interest_rate_amt || 'N/A'}%`)
     .join('; ');
 
-  const headline = `U.S. Treasury Average Interest Rates Update (${latestDate})`;
-  const summarySnippet = `Official U.S. Department of the Treasury Fiscal Data benchmark report for ${latestDate}. Reported security rates: ${rateSummaries}. Used for consumer context on macro interest rate environments.`;
+  const headline = latestDate
+    ? `U.S. Treasury Average Interest Rates Update (${latestDate})`
+    : 'U.S. Treasury Average Interest Rates Update';
+  const summarySnippet = `Official U.S. Department of the Treasury Fiscal Data benchmark report${latestDate ? ` for ${latestDate}` : ' with no verified reporting date'}. Reported security rates: ${rateSummaries}. Used for consumer context on macro interest rate environments.`;
 
-  const itemUrl = `https://fiscaldata.treasury.gov/datasets/average-interest-rates-treasury-securities/average-interest-rates-on-u-s-treasury-securities#${latestDate}`;
+  const itemUrl = `https://fiscaldata.treasury.gov/datasets/average-interest-rates-treasury-securities/average-interest-rates-on-u-s-treasury-securities${latestDate ? `#${latestDate}` : ''}`;
   const publishedAtIso = normalizeDateIso(latestDate);
   const relevance = evaluateTopicRelevance(
     headline,

@@ -636,6 +636,44 @@ async function runRegressions() {
     assert.ok(claimDraft.qualityCheck.overallScore < 85);
     assert.ok(claimDraft.qualityCheck.blockingIssues.length >= 1);
 
+    // Weak HTTPS domains are not accepted as credible financial sources.
+    const weakSourceDraft = makeMockAiDraft(seoStore, {
+      id: 'reg-weak-source',
+      slug: 'reg-weak-source-guide',
+      sourceReferences: [{
+        title: 'Personal Finance Update',
+        publisher: 'Unverified Finance Blog',
+        url: 'https://example.com/personal-finance-update',
+        publishedAt: nowIso,
+      }],
+      sourcePublishedAt: nowIso,
+      qualityCheck: undefined,
+    });
+    assert.equal(weakSourceDraft.qualityCheck.passed, false);
+    assert.ok(
+      weakSourceDraft.qualityCheck.blockingIssues.some((issue) => /credible|source/i.test(issue)),
+      'Unrecognized HTTPS source must be blocked'
+    );
+
+    // A trusted domain does not make an undated source publishable.
+    const undatedSourceDraft = makeMockAiDraft(seoStore, {
+      id: 'reg-undated-source',
+      slug: 'reg-undated-source-guide',
+      sourceReferences: [{
+        title: 'CFPB Guidance',
+        publisher: 'Consumer Financial Protection Bureau',
+        url: 'https://www.consumerfinance.gov/about-us/newsroom/',
+        publishedAt: '',
+      }],
+      sourcePublishedAt: null,
+      qualityCheck: undefined,
+    });
+    assert.equal(undatedSourceDraft.qualityCheck.passed, false);
+    assert.ok(
+      undatedSourceDraft.qualityCheck.blockingIssues.some((issue) => /publication date/i.test(issue)),
+      'Missing source date must be a blocking issue'
+    );
+
     // Canonical path, tags, and seoMetadata preservation without ownerId leak
     const pubSeoDraft = {
       ...compliantDraft,

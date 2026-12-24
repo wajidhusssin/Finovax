@@ -11,6 +11,7 @@ import { getArchivedBaselineArticles } from './baselineArchive.ts';
 import { fetchFeedFromSource, validateSafeExternalUrl } from './feedMonitor.ts';
 import {
   getAdminFirestoreStatus,
+  testAdminFirestoreRead,
   loadSecuritySettingsFromAdminFirestore,
   saveSecuritySettingsToAdminFirestore,
 } from './firestoreStore.ts';
@@ -81,6 +82,29 @@ export function createAutopilotRouter(): express.Router {
 
   // Protect all owner Autopilot routes
   router.use('/autopilot', requireOwnerApiAuth);
+
+  // Owner-only, strictly read-only Firebase Admin Firestore connectivity check.
+  router.get('/autopilot/firestore-health', async (_req, res) => {
+    const status = getAdminFirestoreStatus();
+    if (!status.adminSdkConfigured) {
+      res.status(503).json({
+        ok: false,
+        configured: false,
+        reachable: false,
+        error: status.initError || 'Firebase Admin SDK is not configured.',
+      });
+      return;
+    }
+
+    const result = await testAdminFirestoreRead();
+    res.status(result.reachable ? 200 : 503).json({
+      ok: result.reachable,
+      configured: true,
+      reachable: result.reachable,
+      ...(result.reachable ? { settingsDocumentExists: result.settingsDocumentExists } : { error: result.error }),
+      readOnly: true,
+    });
+  });
 
   // Owner-only private endpoint for reading the 6 hidden baseline articles
   router.get('/autopilot/archived-baseline', (_req, res) => {

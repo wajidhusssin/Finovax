@@ -636,6 +636,8 @@ async function runRegressions() {
     assert.ok(claimDraft.qualityCheck.overallScore < 85);
     assert.ok(claimDraft.qualityCheck.blockingIssues.length >= 1);
 
+    const nowIso = new Date().toISOString();
+
     // Weak HTTPS domains are not accepted as credible financial sources.
     const weakSourceDraft = makeMockAiDraft(seoStore, {
       id: 'reg-weak-source',

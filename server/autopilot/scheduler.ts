@@ -41,7 +41,7 @@ import {
   countPublishedInWindow,
   EXISTING_PUBLIC_ARTICLES_SEED,
   loadAutopilotStore,
-  saveAutopilotStore,
+  persistAutopilotStore,
 } from './store.ts';
 import {
   type ArticleOfferMeta,
@@ -175,7 +175,7 @@ export async function runAutopilotCycle(options: {
       }
     }
     store.settings.lastRunStatus = 'running';
-    saveAutopilotStore(store);
+    await persistAutopilotStore(store);
 
     let sourcesChecked = 0;
     let topicsDiscovered = 0;
@@ -415,7 +415,7 @@ export async function runAutopilotCycle(options: {
         errors,
       };
       appendExecutionLog(store, logEntry);
-      saveAutopilotStore(store);
+      await persistAutopilotStore(store);
       return logEntry;
     } catch (err) {
       const finishedAt = new Date().toISOString();
@@ -440,7 +440,7 @@ export async function runAutopilotCycle(options: {
         errors: [...errors, msg],
       };
       appendExecutionLog(store, logEntry);
-      saveAutopilotStore(store);
+      await persistAutopilotStore(store);
       return logEntry;
     } finally {
       activeRunPromise = null;
@@ -619,7 +619,7 @@ export async function generateDraftForSpecificItem(
 
     if (!evalResult.isRelevant) {
       item.status = 'rejected-irrelevant';
-      saveAutopilotStore(store);
+      await persistAutopilotStore(store);
       return {
         ok: false,
         error: `Cannot draft article: Topic scored ${evalResult.relevanceScore}/100 (below minimum threshold of ${MINIMUM_CONSUMER_RELEVANCE_SCORE}/100). Reason: ${evalResult.rejectionReason || 'Topic lacks consumer financial relevance'}`,
@@ -638,7 +638,7 @@ export async function generateDraftForSpecificItem(
   const startedAt = new Date().toISOString();
   item.status = 'researching';
   item.error = null;
-  saveAutopilotStore(store);
+  await persistAutopilotStore(store);
 
   try {
     const related = store.researchQueue.filter(
@@ -670,7 +670,7 @@ export async function generateDraftForSpecificItem(
       message: `Generated draft "${draft.title}" (Quality ${draft.qualityCheck.overallScore}/100 · Status: ${draft.status}).`,
       errors: [],
     });
-    saveAutopilotStore(store);
+    await persistAutopilotStore(store);
 
     return { ok: true, draft };
   } catch (err) {
@@ -693,7 +693,7 @@ export async function generateDraftForSpecificItem(
       message: `AI research/writing failed for "${item.headline.slice(0, 60)}": ${msg}`,
       errors: [msg],
     });
-    saveAutopilotStore(store);
+    await persistAutopilotStore(store);
     return { ok: false, error: msg };
   }
 }
@@ -737,7 +737,7 @@ export async function generateAndStoreOfferArticle(
       message: `Affiliate Offer Article "${validated.title}" created for ${input.providerName} (Quality ${validated.qualityCheck.overallScore}/100 · Status: Awaiting Approval).`,
       errors: [],
     });
-    saveAutopilotStore(store);
+    await persistAutopilotStore(store);
     return { ok: true, draft: validated };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -757,7 +757,7 @@ export async function generateAndStoreOfferArticle(
       message: `Affiliate Offer Builder failed for ${input.providerName}: ${msg}`,
       errors: [msg],
     });
-    saveAutopilotStore(store);
+    await persistAutopilotStore(store);
     return { ok: false, error: msg };
   }
 }
@@ -925,7 +925,7 @@ export async function createManualArticle(
         errors: [],
       });
     }
-    saveAutopilotStore(store);
+    await persistAutopilotStore(store);
     return { ok: true, draft: finalRecord };
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Manual article validation failed.';
@@ -1005,7 +1005,7 @@ export async function syncOfferStatesWithStore(params: {
     }
   }
 
-  saveAutopilotStore(store);
+  await persistAutopilotStore(store);
   return {
     pausedOfferIds: cleanPaused,
     updatedDraftCount,
@@ -1115,7 +1115,7 @@ export async function revalidateAndSaveDraftUpdate(
     if (idx !== -1) {
       store.drafts[idx] = finalRecord;
     }
-    saveAutopilotStore(store);
+    await persistAutopilotStore(store);
     return { ok: true, draft: finalRecord };
   } catch (err) {
     return {
@@ -1206,7 +1206,7 @@ export async function publishAutopilotDraft(
     if (sourceType === 'ai') {
       recordAiQuotaIncrement(store, isoWeekKey, 1);
     }
-    saveAutopilotStore(store);
+    await persistAutopilotStore(store);
 
     return { ok: true, draft: finalRecord };
   } catch (err) {
@@ -1300,13 +1300,13 @@ async function runScheduledSlotTick(): Promise<void> {
   }
 }
 
-export function startAutopilotScheduler(): void {
+export async function startAutopilotScheduler(): Promise<void> {
   if (schedulerTimer) return;
 
   const store = loadAutopilotStore();
   if (store.settings.automationEnabled && !store.settings.nextRunAt) {
     store.settings.nextRunAt = computeNextScheduleIso(store);
-    saveAutopilotStore(store);
+    await persistAutopilotStore(store);
   }
 
   schedulerTimer = setInterval(() => {

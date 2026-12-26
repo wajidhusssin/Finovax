@@ -365,6 +365,89 @@ async function reconcileOwnerRecords<T extends PersistableRecord>(
 }
 
 /**
+ * One-time, create-only import of a legacy JSON snapshot. Existing Firestore
+ * documents and tombstones always win; this helper never deletes or overwrites.
+ * It must be called only after an explicit owner-approved migration opt-in.
+ */
+export async function migrateAutopilotStateCreateOnly(
+  db: Firestore,
+  state: AutopilotStoreState
+): Promise<{ created: number; existing: number; tombstoned: number }> {
+  let created = 0;
+  let existing = 0;
+  let tombstoned = 0;
+
+  const importRecords = async <T extends PersistableRecord>(
+    collectionKey: StoreCollectionKey,
+    records: readonly T[]
+  ) => {
+    for (const record of records) {
+      if (!record.id || record.id.includes('/')) throw new Error('A migration record has an invalid document ID.');
+      const target = db.collection(STORE_COLLECTIONS[collectionKey]).doc(record.id);
+      const tombstone = db.collection(TOMBSTONE_COLLECTION).doc(tombstoneDocumentId(collectionKey, record.id));
+      const outcome = await db.runTransaction(async (transaction) => {
+        const targetSnapshot = await transaction.get(target);
+        const tombstoneSnapshot = await transaction.get(tombstone);
+        if (tombstoneSnapshot.exists) return 'tombstoned' as const;
+        if (targetSnapshot.exists) return 'existing' as const;
+        transaction.create(target, {
+          ...record,
+          ...(collectionKey === 'adminSessions' ? { ownerUid: AUTHORIZED_OWNER_UID } : { ownerId: AUTHORIZED_OWNER_UID }),
+          migratedFrom: 'legacy-json',
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+        return 'created' as const;
+      });
+      if (outcome === 'created') created += 1;
+      else if (outcome === 'existing') existing += 1;
+      else tombstoned += 1;
+    }
+  };
+
+  await importRecords('sources', state.sources);
+  await importRecords('researchQueue', state.researchQueue);
+  await importRecords('drafts', state.drafts);
+  await importRecords('logs', state.logs.slice(0, 120));
+  await importRecords('weeklyQuotas', Object.values(state.weeklyQuotas || {}).map((row) => ({ ...row, id: row.isoWeekKey })));
+  await importRecords('schedulerLocks', Object.values(state.schedulerLocks || {}).map((row) => ({ ...row, id: row.slotKey })));
+  await importRecords('adminSessions', (state.adminSessions || []).map((row) => ({ ...row, id: row.sessionId })));
+  await importRecords('adminSecurityEvents', (state.adminSecurityEvents || []).map((row) => ({ ...row, id: row.id })));
+
+  const settingsRef = db.collection(FIRESTORE_AI_COLLECTIONS.aiContentSettings).doc('autopilot-config');
+  await db.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(settingsRef);
+    if (!snapshot.exists) {
+      transaction.create(settingsRef, {
+        ownerId: AUTHORIZED_OWNER_UID,
+        ...state.settings,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      created += 1;
+    } else {
+      existing += 1;
+    }
+  });
+
+  const metadataRef = db.collection(METADATA_COLLECTION).doc(AUTHORIZED_OWNER_UID);
+  await db.runTransaction(async (transaction) => {
+    const snapshot = await transaction.get(metadataRef);
+    if (!snapshot.exists) {
+      transaction.create(metadataRef, {
+        ownerId: AUTHORIZED_OWNER_UID,
+        knownExternalArticles: state.knownExternalArticles,
+        pausedOfferIds: state.pausedOfferIds || [],
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+      created += 1;
+    } else {
+      existing += 1;
+    }
+  });
+
+  return { created, existing, tombstoned };
+}
+
+/**
  * Persist a complete snapshot using upserts plus tombstones. This is a reconciliation
  * primitive, not yet wired into request handlers: callers must serialize writes and
  * await completion before returning success.

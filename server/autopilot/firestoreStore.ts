@@ -677,10 +677,6 @@ export type {
 
 
 /**
- * Performs a read-only Firestore connectivity check. It never creates, updates, or deletes data.
- * Only returns whether the SDK can read the private autopilot settings document.
- */
-/**
  * Creates only the autopilot settings document when it is missing.
  * Uses Firestore create() so an existing document is never overwritten.
  * Autopilot is always initialized paused and in Approval mode.
@@ -729,6 +725,10 @@ export async function createMissingAutopilotSettingsDocument(
   }
 }
 
+/**
+ * Performs a read-only Firestore connectivity check. It never creates, updates, or deletes data.
+ * Only returns whether the SDK can read the private autopilot settings document.
+ */
 export async function testAdminFirestoreRead(): Promise<{
   reachable: boolean;
   settingsDocumentExists?: boolean;

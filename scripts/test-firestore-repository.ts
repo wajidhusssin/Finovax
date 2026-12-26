@@ -219,6 +219,48 @@ try {
     throw new Error('Serialized concurrent snapshots lost a source record.');
   }
 
+  // Force a Firestore document-size failure, then prove that a later valid
+  // snapshot is rejected instead of accidentally committing state that shared
+  // in-memory references may have retained from the failed mutation.
+  const failedMutationSource = {
+    ...source,
+    id: `${suffix}-oversized-failure`,
+    name: 'Oversized failure probe',
+    lastError: 'x'.repeat(1_100_000),
+  };
+  const laterMutationSource = {
+    ...source,
+    id: `${suffix}-later-after-failure`,
+    name: 'Must not be persisted after failure',
+  };
+  const failedSnapshot = JSON.parse(JSON.stringify(loadAutopilotStore()));
+  failedSnapshot.sources = [...failedSnapshot.sources, failedMutationSource, laterMutationSource];
+  let durableWriteRejected = false;
+  try {
+    await persistAutopilotStore(failedSnapshot);
+  } catch {
+    durableWriteRejected = true;
+  }
+  if (!durableWriteRejected) {
+    throw new Error('Oversized Firestore write unexpectedly succeeded; failure latch was not exercised.');
+  }
+
+  const laterSnapshot = JSON.parse(JSON.stringify(failedSnapshot));
+  laterSnapshot.sources = laterSnapshot.sources.filter((item: { id: string }) => item.id !== failedMutationSource.id);
+  let laterWriteBlocked = false;
+  try {
+    await persistAutopilotStore(laterSnapshot);
+  } catch {
+    laterWriteBlocked = true;
+  }
+  if (!laterWriteBlocked) {
+    throw new Error('A later snapshot was accepted after a durable Firestore write failure.');
+  }
+  const afterFailure = await repository.loadSourcesFromFirestore(db);
+  if (afterFailure.some((item) => item.id === laterMutationSource.id)) {
+    throw new Error('A later mutation leaked into Firestore after a previous write failure.');
+  }
+
   console.log('Firestore repository emulator tests passed.');
 } finally {
   await Promise.all([

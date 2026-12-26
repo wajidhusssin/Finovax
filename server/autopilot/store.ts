@@ -291,8 +291,9 @@ export async function initializeAutopilotStore(): Promise<AutopilotStoreState> {
         throw new Error('The owner autopilot settings document is missing or not owned by the configured owner. Initialize settings or run an explicitly approved create-only JSON migration before switching storage.');
       }
 
-      if (!existingRemoteSettings && legacyState) {
-        if (legacyState.settings.automationEnabled !== false || legacyState.settings.mode !== 'Approval') {
+      if (legacyState) {
+        if (!existingRemoteSettings &&
+            (legacyState.settings.automationEnabled !== false || legacyState.settings.mode !== 'Approval')) {
           throw new Error('Legacy JSON settings are not Schedule Paused and Approval mode. Migration was blocked before any Firestore writes.');
         }
         migrationSummary = await migrateAutopilotStateCreateOnly(db, legacyState);

@@ -56,7 +56,7 @@ import {
   getAllPublishedOwnerArticles,
   getFreshPublicArticles,
   loadAutopilotStore,
-  saveAutopilotStore,
+  persistAutopilotStore,
 } from './store.ts';
 import {
   type AutopilotSource,
@@ -66,6 +66,22 @@ import {
   type SourceFeedType,
   VALID_FINANCIAL_CATEGORIES,
 } from './types.ts';
+
+async function persistRouteStore(
+  store: ReturnType<typeof loadAutopilotStore>,
+  res: express.Response
+): Promise<boolean> {
+  try {
+    await persistAutopilotStore(store);
+    return true;
+  } catch {
+    res.status(503).json({
+      ok: false,
+      error: 'Durable storage is unavailable. The change was not confirmed as saved; please retry after storage recovers.',
+    });
+    return false;
+  }
+}
 
 export function createAutopilotRouter(): express.Router {
   const router = express.Router();
@@ -205,7 +221,7 @@ export function createAutopilotRouter(): express.Router {
     });
   });
 
-  router.post('/autopilot/sync-known-articles', (req, res) => {
+  router.post('/autopilot/sync-known-articles', async (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const articles = Array.isArray(body.articles) ? body.articles : [];
     const store = loadAutopilotStore();
@@ -223,7 +239,7 @@ export function createAutopilotRouter(): express.Router {
       }
     }
     store.knownExternalArticles = Array.from(map.values()).slice(0, 300);
-    saveAutopilotStore(store);
+    if (!(await persistRouteStore(store, res))) return;
     res.json({ ok: true, count: store.knownExternalArticles.length });
   });
 
@@ -384,7 +400,7 @@ export function createAutopilotRouter(): express.Router {
     };
 
     store.sources.unshift(source);
-    saveAutopilotStore(store);
+    if (!(await persistRouteStore(store, res))) return;
     res.status(201).json({ ok: true, source });
   });
 
@@ -432,7 +448,7 @@ export function createAutopilotRouter(): express.Router {
       source.defaultCategory = body.defaultCategory as FinancialCategoryLabel;
     }
 
-    saveAutopilotStore(store);
+    if (!(await persistRouteStore(store, res))) return;
     res.json({ ok: true, source });
   });
 
@@ -450,19 +466,19 @@ export function createAutopilotRouter(): express.Router {
       source.lastStatus = 'ok';
       source.lastError = null;
       source.itemsDiscoveredCount = items.length;
-      saveAutopilotStore(store);
+      if (!(await persistRouteStore(store, res))) return;
       res.json({ ok: true, source, itemCount: items.length, sampleHeadlines: items.slice(0, 3) });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       source.lastCheckedAt = new Date().toISOString();
       source.lastStatus = 'error';
       source.lastError = msg;
-      saveAutopilotStore(store);
+      if (!(await persistRouteStore(store, res))) return;
       res.status(502).json({ ok: false, error: msg, source });
     }
   });
 
-  router.delete('/autopilot/sources/:id', (req, res) => {
+  router.delete('/autopilot/sources/:id', async (req, res) => {
     const store = loadAutopilotStore();
     const before = store.sources.length;
     store.sources = store.sources.filter((s) => s.id !== req.params.id);
@@ -470,7 +486,7 @@ export function createAutopilotRouter(): express.Router {
       res.status(404).json({ ok: false, error: 'Source not found.' });
       return;
     }
-    saveAutopilotStore(store);
+    if (!(await persistRouteStore(store, res))) return;
     res.json({ ok: true });
   });
 
@@ -530,7 +546,7 @@ export function createAutopilotRouter(): express.Router {
     });
   });
 
-  router.put('/autopilot/settings', (req, res) => {
+  router.put('/autopilot/settings', async (req, res) => {
     const store = loadAutopilotStore();
     const body = req.body && typeof req.body === 'object' ? req.body : {};
 
@@ -593,7 +609,7 @@ export function createAutopilotRouter(): express.Router {
     }
 
     computeUpdatedScheduleAfterSettingsChange(store);
-    saveAutopilotStore(store);
+    if (!(await persistRouteStore(store, res))) return;
 
     res.json({ ok: true, settings: store.settings });
   });
@@ -629,7 +645,7 @@ export function createAutopilotRouter(): express.Router {
 
     const store = loadAutopilotStore();
     store.settings.security = stamped;
-    saveAutopilotStore(store);
+    if (!(await persistRouteStore(store, res))) return;
 
     try {
       await saveSecuritySettingsToAdminFirestore(stamped);

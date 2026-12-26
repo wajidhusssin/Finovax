@@ -6,6 +6,9 @@ import type {
   AutopilotSettings,
   AutopilotSource,
   ResearchQueueItem,
+  AutopilotArticleDraft,
+  SchedulerLockRecord,
+  WeeklyQuotaRecord,
 } from './types.ts';
 
 /**
@@ -140,5 +143,84 @@ export async function saveDraftRecordToFirestore(
       updatedAt: FieldValue.serverTimestamp(),
     },
     { merge: true }
+  );
+}
+
+
+/**
+ * Firestore may return Timestamp objects for server-managed date fields while the
+ * runtime types use ISO strings. Normalize recursively at the repository boundary.
+ */
+function normalizeFirestoreValue(value: unknown): unknown {
+  if (value instanceof Date) return value.toISOString();
+  if (Array.isArray(value)) return value.map(normalizeFirestoreValue);
+  if (value && typeof value === 'object') {
+    const candidate = value as { toDate?: () => Date };
+    if (typeof candidate.toDate === 'function') {
+      const date = candidate.toDate();
+      if (date instanceof Date && Number.isFinite(date.getTime())) return date.toISOString();
+    }
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([key, nested]) => [
+        key,
+        normalizeFirestoreValue(nested),
+      ])
+    );
+  }
+  return value;
+}
+
+async function readOwnerDocuments<T>(
+  db: Firestore,
+  collectionName: string
+): Promise<T[]> {
+  const snapshot = await db
+    .collection(collectionName)
+    .where('ownerId', '==', AUTHORIZED_OWNER_UID)
+    .get();
+  return snapshot.docs.map((doc) =>
+    normalizeFirestoreValue({ ...doc.data(), id: doc.id }) as T
+  );
+}
+
+/** Load private owner drafts; public projections remain a separate collection. */
+export async function loadDraftRecordsFromFirestore(
+  db: Firestore
+): Promise<AutopilotArticleDraft[]> {
+  return readOwnerDocuments<AutopilotArticleDraft>(
+    db,
+    FIRESTORE_AI_COLLECTIONS.contentArticles
+  );
+}
+
+/** Read transaction-managed quota counters without replacing their atomic writer. */
+export async function loadWeeklyQuotasFromFirestore(
+  db: Firestore
+): Promise<Record<string, WeeklyQuotaRecord>> {
+  const records = await readOwnerDocuments<WeeklyQuotaRecord & { id: string }>(
+    db,
+    FIRESTORE_AI_COLLECTIONS.aiWeeklyQuotas
+  );
+  return Object.fromEntries(
+    records.map((record) => {
+      const isoWeekKey = record.isoWeekKey || record.id;
+      return [isoWeekKey, { ...record, isoWeekKey }];
+    })
+  );
+}
+
+/** Read transaction-managed scheduler leases without bypassing lease transactions. */
+export async function loadSchedulerLocksFromFirestore(
+  db: Firestore
+): Promise<Record<string, SchedulerLockRecord>> {
+  const records = await readOwnerDocuments<SchedulerLockRecord & { id: string }>(
+    db,
+    FIRESTORE_AI_COLLECTIONS.aiSchedulerLocks
+  );
+  return Object.fromEntries(
+    records.map((record) => {
+      const slotKey = record.slotKey || record.id;
+      return [slotKey, { ...record, slotKey }];
+    })
   );
 }

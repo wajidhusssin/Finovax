@@ -11,7 +11,7 @@ import {
   type PublicAdminSessionView,
 } from '../../src/utils/adminSessions.ts';
 import { AUTHORIZED_OWNER_UID } from './backendValidator.ts';
-import { loadAutopilotStore, saveAutopilotStore } from './store.ts';
+import { isAutopilotFirestoreMode, loadAutopilotStore, saveAutopilotStore } from './store.ts';
 import {
   loadAdminSessionsFromAdminFirestore,
   saveAdminSessionToAdminFirestore,
@@ -275,10 +275,10 @@ export function toPublicAdminSessionView(
   };
 }
 
-function appendSecurityEventToStore(
+async function appendSecurityEventToStore(
   event: Omit<AdminSecurityEvent, 'id' | 'timestamp'>,
   nowMs = Date.now()
-): AdminSecurityEvent {
+): Promise<AdminSecurityEvent> {
   const store = loadAutopilotStore();
   if (!Array.isArray(store.adminSecurityEvents)) {
     store.adminSecurityEvents = [];
@@ -294,10 +294,10 @@ function appendSecurityEventToStore(
   );
   saveAutopilotStore(store);
 
-  void saveAdminSecurityEventToAdminFirestore(fullEvent).catch(() => {
-    // Non-blocking mirror to Firestore Admin SDK when configured
-  });
-
+  const persisted = await saveAdminSecurityEventToAdminFirestore(fullEvent);
+  if (isAutopilotFirestoreMode() && !persisted) {
+    throw new Error('Admin security event could not be saved to durable Firestore storage.');
+  }
   return fullEvent;
 }
 
@@ -308,6 +308,9 @@ async function hydrateSessionsStoreIfNeeded(): Promise<AdminSessionRecord[]> {
   }
 
   const remoteSessions = await loadAdminSessionsFromAdminFirestore();
+  if (remoteSessions === null && isAutopilotFirestoreMode()) {
+    throw new Error('Admin sessions could not be loaded from durable Firestore storage.');
+  }
   if (remoteSessions && remoteSessions.length > 0) {
     const byId = new Map<string, AdminSessionRecord>();
     for (const s of store.adminSessions) {
@@ -335,10 +338,10 @@ async function hydrateSessionsStoreIfNeeded(): Promise<AdminSessionRecord[]> {
 /**
  * Transitions past-TTL active sessions to `'expired'` and prunes very old ended records.
  */
-export function cleanupExpiredAdminSessions(nowMs = Date.now()): {
+export async function cleanupExpiredAdminSessions(nowMs = Date.now()): Promise<{
   expiredCount: number;
   prunedCount: number;
-} {
+}> {
   const store = loadAutopilotStore();
   if (!Array.isArray(store.adminSessions)) {
     store.adminSessions = [];
@@ -357,7 +360,10 @@ export function cleanupExpiredAdminSessions(nowMs = Date.now()): {
       session.revokedAt = session.revokedAt || nowIso;
       expiredCount += 1;
       dirty = true;
-      void saveAdminSessionToAdminFirestore(session).catch(() => {});
+      const persisted = await saveAdminSessionToAdminFirestore(session);
+      if (isAutopilotFirestoreMode() && !persisted) {
+        throw new Error('Expired admin session could not be saved to durable Firestore storage.');
+      }
     }
   }
 
@@ -391,7 +397,7 @@ export async function verifyPresentedAdminSession(params: {
 }): Promise<SessionVerificationOutcome> {
   const nowMs = params.nowMs ?? Date.now();
   await hydrateSessionsStoreIfNeeded();
-  cleanupExpiredAdminSessions(nowMs);
+  await cleanupExpiredAdminSessions(nowMs);
 
   const presented = extractPresentedSessionCredential(params.req);
   if (!presented) {
@@ -425,7 +431,7 @@ export async function verifyPresentedAdminSession(params: {
 
   const presentedHash = hashSessionSecret(presented.rawSecret);
   if (!timingSafeHexEquals(presentedHash, record.tokenHash)) {
-    appendSecurityEventToStore(
+    await appendSecurityEventToStore(
       {
         eventType: 'invalid-session-rejected',
         sessionId: record.sessionId,
@@ -459,7 +465,10 @@ export async function verifyPresentedAdminSession(params: {
       record.revokeReason = 'expired';
       record.revokedAt = new Date(nowMs).toISOString();
       saveAutopilotStore(store);
-      void saveAdminSessionToAdminFirestore(record).catch(() => {});
+      const persisted = await saveAdminSessionToAdminFirestore(record);
+      if (isAutopilotFirestoreMode() && !persisted) {
+        throw new Error('Expired admin session could not be saved to durable Firestore storage.');
+      }
     }
     return {
       ok: false,
@@ -496,7 +505,7 @@ export async function registerOrResumeAdminSession(params: {
 > {
   const nowMs = params.nowMs ?? Date.now();
   await hydrateSessionsStoreIfNeeded();
-  cleanupExpiredAdminSessions(nowMs);
+  await cleanupExpiredAdminSessions(nowMs);
 
   const store = loadAutopilotStore();
   if (!Array.isArray(store.adminSessions)) {
@@ -522,7 +531,10 @@ export async function registerOrResumeAdminSession(params: {
         existing.deviceType =
           parsedUa.deviceType !== 'Unknown' ? parsedUa.deviceType : existing.deviceType;
         saveAutopilotStore(store);
-        void saveAdminSessionToAdminFirestore(existing).catch(() => {});
+        const persisted = await saveAdminSessionToAdminFirestore(existing);
+        if (isAutopilotFirestoreMode() && !persisted) {
+          throw new Error('Admin session activity could not be saved to durable Firestore storage.');
+        }
 
         return {
           ok: true,
@@ -602,9 +614,12 @@ export async function registerOrResumeAdminSession(params: {
 
   store.adminSessions = [newSession, ...store.adminSessions].slice(0, MAX_STORED_SESSIONS);
   saveAutopilotStore(store);
-  void saveAdminSessionToAdminFirestore(newSession).catch(() => {});
+  const persisted = await saveAdminSessionToAdminFirestore(newSession);
+  if (isAutopilotFirestoreMode() && !persisted) {
+    throw new Error('New admin session could not be saved to durable Firestore storage.');
+  }
 
-  appendSecurityEventToStore(
+  await appendSecurityEventToStore(
     {
       eventType: 'session-created',
       sessionId: newSession.sessionId,
@@ -656,11 +671,11 @@ export async function listOwnerAdminSessions(params: {
   };
 }
 
-export function touchAdminSessionActivity(params: {
+export async function touchAdminSessionActivity(params: {
   sessionId: string;
   observedIp: string;
   nowMs?: number;
-}): AdminSessionRecord | null {
+}): Promise<AdminSessionRecord | null> {
   const nowMs = params.nowMs ?? Date.now();
   const store = loadAutopilotStore();
   const target = store.adminSessions?.find((s) => s.sessionId === params.sessionId);
@@ -672,11 +687,14 @@ export function touchAdminSessionActivity(params: {
     target.lastIpAddress = params.observedIp;
   }
   saveAutopilotStore(store);
-  void saveAdminSessionToAdminFirestore(target).catch(() => {});
+  const persisted = await saveAdminSessionToAdminFirestore(target);
+  if (isAutopilotFirestoreMode() && !persisted) {
+    throw new Error('Admin session activity could not be saved to durable Firestore storage.');
+  }
   return target;
 }
 
-export function revokeSingleAdminSession(params: {
+export async function revokeSingleAdminSession(params: {
   ownerUid: string;
   targetSessionId: string;
   actorSessionId: string;
@@ -684,9 +702,10 @@ export function revokeSingleAdminSession(params: {
   reason?: AdminSessionRevokeReason;
   allowSelf?: boolean;
   nowMs?: number;
-}):
+}): Promise<
   | { ok: true; revokedSession: AdminSessionRecord }
-  | { ok: false; status: number; error: string } {
+  | { ok: false; status: number; error: string }
+> {
   const nowMs = params.nowMs ?? Date.now();
   if (!isValidAdminSessionId(params.targetSessionId)) {
     return { ok: false, status: 400, error: 'Invalid session ID format.' };
@@ -716,9 +735,12 @@ export function revokeSingleAdminSession(params: {
     target.revokedBySessionId = params.actorSessionId;
     target.revokeReason = params.reason || 'manual-remote';
     saveAutopilotStore(store);
-    void saveAdminSessionToAdminFirestore(target).catch(() => {});
+    const persisted = await saveAdminSessionToAdminFirestore(target);
+    if (isAutopilotFirestoreMode() && !persisted) {
+      throw new Error('Revoked admin session could not be saved to durable Firestore storage.');
+    }
 
-    appendSecurityEventToStore(
+    await appendSecurityEventToStore(
       {
         eventType:
           params.reason === 'manual-logout' || params.reason === 'inactivity-timeout'
@@ -741,12 +763,12 @@ export function revokeSingleAdminSession(params: {
   return { ok: true, revokedSession: target };
 }
 
-export function revokeAllOtherOwnerSessions(params: {
+export async function revokeAllOtherOwnerSessions(params: {
   ownerUid: string;
   currentSessionId: string;
   actorIp: string;
   nowMs?: number;
-}): { revokedCount: number } {
+}): Promise<{ revokedCount: number }> {
   const nowMs = params.nowMs ?? Date.now();
   const nowIso = new Date(nowMs).toISOString();
   const store = loadAutopilotStore();
@@ -763,13 +785,16 @@ export function revokeAllOtherOwnerSessions(params: {
       session.revokedBySessionId = params.currentSessionId;
       session.revokeReason = 'sign-out-all-others';
       revokedCount += 1;
-      void saveAdminSessionToAdminFirestore(session).catch(() => {});
+      const persisted = await saveAdminSessionToAdminFirestore(session);
+      if (isAutopilotFirestoreMode() && !persisted) {
+        throw new Error('Admin session revocation could not be saved to durable Firestore storage.');
+      }
     }
   }
 
   if (revokedCount > 0) {
     saveAutopilotStore(store);
-    appendSecurityEventToStore(
+    await appendSecurityEventToStore(
       {
         eventType: 'sessions-revoked-all-others',
         sessionId: null,

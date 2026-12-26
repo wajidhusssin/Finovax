@@ -11,6 +11,8 @@ import {
   DEFAULT_ADMIN_AUTO_LOGOUT_SETTINGS,
   sanitizeAdminAutoLogoutSettings,
 } from '../../src/utils/adminSecuritySettings.ts';
+import { getAdminFirestore } from './firestoreStore.ts';
+import { loadCompleteAutopilotStateFromFirestore, loadSettingsFromFirestore, migrateAutopilotStateCreateOnly, saveCompleteAutopilotStateToFirestore } from './firestoreRepository.ts';
 import type {
   AutopilotArticleDraft,
   AutopilotExecutionLog,
@@ -232,9 +234,151 @@ function buildInitialStore(): AutopilotStoreState {
 }
 
 let memoryStore: AutopilotStoreState | null = null;
+type AutopilotStorageMode = 'json' | 'firestore';
+let activeStorageMode: AutopilotStorageMode | null = null;
+let firestoreDb: ReturnType<typeof getAdminFirestore> = null;
+let persistedFirestoreSnapshot: AutopilotStoreState | null = null;
+let firestoreWriteQueue: Promise<void> = Promise.resolve();
+// Fail closed after a durable write error. Shared mutable references may already
+// contain the rejected mutation, so no later snapshot may be allowed to persist
+// until the process restarts and rehydrates from the last committed Firestore state.
+let firestorePersistenceFailure: Error | null = null;
+
+function cloneStoreState(state: AutopilotStoreState): AutopilotStoreState {
+  return JSON.parse(JSON.stringify(state)) as AutopilotStoreState;
+}
+
+/**
+ * Must complete before routes are mounted or the scheduler starts. Firestore mode
+ * is explicit and fails closed; it never falls back to the ephemeral JSON adapter.
+ */
+export async function initializeAutopilotStore(): Promise<AutopilotStoreState> {
+  // A new process/startup hydration is the only supported recovery path after
+  // a persistence failure; never clear this latch during normal request handling.
+  firestorePersistenceFailure = null;
+  firestoreWriteQueue = Promise.resolve();
+  const configuredMode = process.env.FINOVAX_AUTOPILOT_STORAGE?.trim().toLowerCase();
+  if (process.env.NODE_ENV === 'production' && !configuredMode) {
+    throw new Error('Production startup requires FINOVAX_AUTOPILOT_STORAGE=firestore; JSON storage is limited to explicit local/test use.');
+  }
+  const requestedMode = (configuredMode || 'json').trim().toLowerCase();
+  if (process.env.NODE_ENV === 'production' && requestedMode !== 'firestore') {
+    throw new Error('Production cannot start with the ephemeral JSON autopilot store. Configure Firestore storage explicitly.');
+  }
+  if (requestedMode !== 'json' && requestedMode !== 'firestore') {
+    throw new Error('FINOVAX_AUTOPILOT_STORAGE must be either "json" or "firestore".');
+  }
+  activeStorageMode = requestedMode;
+
+  if (activeStorageMode === 'firestore') {
+    const db = getAdminFirestore();
+    if (!db) {
+      throw new Error('Firestore storage was requested but Firebase Admin Firestore is not configured.');
+    }
+    try {
+      let migrationSummary: { created: number; existing: number; tombstoned: number } | null = null;
+      let legacyState: AutopilotStoreState | null = null;
+      const migrationRequested = process.env.FINOVAX_AUTOPILOT_MIGRATE_JSON === 'true';
+      if (migrationRequested) {
+        if (!fs.existsSync(STORE_PATH)) {
+          throw new Error('JSON migration was explicitly requested, but no legacy store file exists at the configured path.');
+        }
+        activeStorageMode = null;
+        memoryStore = null;
+        legacyState = cloneStoreState(loadAutopilotStore());
+        activeStorageMode = 'firestore';
+      }
+
+      // Preflight the existing Firestore settings before any migration writes.
+      const existingRemoteSettings = await loadSettingsFromFirestore(db);
+      if (existingRemoteSettings &&
+          (existingRemoteSettings.automationEnabled !== false || existingRemoteSettings.mode !== 'Approval')) {
+        throw new Error('Firestore cutover is blocked until the owner settings are verified as Schedule Paused and Approval mode. No settings or records were changed.');
+      }
+      if (!existingRemoteSettings && !legacyState) {
+        throw new Error('The owner autopilot settings document is missing or not owned by the configured owner. Initialize settings or run an explicitly approved create-only JSON migration before switching storage.');
+      }
+
+      if (legacyState) {
+        if (!existingRemoteSettings &&
+            (legacyState.settings.automationEnabled !== false || legacyState.settings.mode !== 'Approval')) {
+          throw new Error('Legacy JSON settings are not Schedule Paused and Approval mode. Migration was blocked before any Firestore writes.');
+        }
+        migrationSummary = await migrateAutopilotStateCreateOnly(db, legacyState);
+        console.info('FinovaX legacy migration completed (create-only):', migrationSummary);
+      }
+
+      const remoteSettings = existingRemoteSettings || await loadSettingsFromFirestore(db);
+      if (!remoteSettings) {
+        throw new Error('Firestore owner settings could not be verified after the migration preflight.');
+      }
+      const hydrated = await loadCompleteAutopilotStateFromFirestore(db, buildInitialStore());
+      firestoreDb = db;
+      memoryStore = hydrated;
+      persistedFirestoreSnapshot = cloneStoreState(hydrated);
+      return memoryStore;
+    } catch (error) {
+      firestoreDb = null;
+      memoryStore = null;
+      persistedFirestoreSnapshot = null;
+      throw new Error(`Firestore autopilot hydration failed; refusing JSON fallback: ${error instanceof Error ? error.message : 'unknown storage error'}`);
+    }
+  }
+
+  firestoreDb = null;
+  persistedFirestoreSnapshot = null;
+  memoryStore = null;
+  return loadAutopilotStore();
+}
+
+/** Persist a mutation and resolve only after durable storage has committed. */
+export function isAutopilotFirestoreMode(): boolean {
+  return activeStorageMode === 'firestore';
+}
+
+export async function persistAutopilotStore(state: AutopilotStoreState): Promise<void> {
+  if (activeStorageMode !== 'firestore') {
+    saveAutopilotStore(state);
+    return;
+  }
+  if (!firestoreDb || !persistedFirestoreSnapshot) {
+    throw new Error('Firestore autopilot storage has not been initialized.');
+  }
+  if (firestorePersistenceFailure) {
+    throw new Error(
+      'Firestore autopilot writes are blocked after a previous durable-write failure. Restart the service to rehydrate the last committed state before retrying.'
+    );
+  }
+
+  const snapshot = cloneStoreState(state);
+  const operation = firestoreWriteQueue.then(async () => {
+    if (firestorePersistenceFailure) {
+      throw new Error(
+        'Firestore autopilot writes are blocked after a previous durable-write failure. Restart the service to rehydrate the last committed state before retrying.'
+      );
+    }
+    await saveCompleteAutopilotStateToFirestore(firestoreDb!, snapshot);
+    persistedFirestoreSnapshot = cloneStoreState(snapshot);
+  });
+  firestoreWriteQueue = operation.catch((error: unknown) => {
+    // Shared in-memory references may already include this failed mutation.
+    // Latch the failure before the next queued operation can take its snapshot
+    // to Firestore. Restart/hydration is required to restore a known-good state.
+    firestorePersistenceFailure ??=
+      error instanceof Error ? error : new Error('Unknown Firestore durable-write failure.');
+  });
+  try {
+    await operation;
+  } catch (error) {
+    throw error;
+  }
+}
 
 export function loadAutopilotStore(): AutopilotStoreState {
   if (memoryStore) return memoryStore;
+  if (activeStorageMode === 'firestore') {
+    throw new Error('Firestore autopilot storage must be initialized before accessing the store.');
+  }
   try {
     if (fs.existsSync(STORE_PATH)) {
       const raw = fs.readFileSync(STORE_PATH, 'utf8');
@@ -282,6 +426,10 @@ export function loadAutopilotStore(): AutopilotStoreState {
 
 export function saveAutopilotStore(state: AutopilotStoreState): void {
   memoryStore = state;
+  // SessionManager uses this synchronous compatibility API. Its session and
+  // security-event mutations have dedicated Admin Firestore writers; never
+  // create a misleading ephemeral JSON copy while Firestore is authoritative.
+  if (activeStorageMode === 'firestore') return;
   try {
     if (!fs.existsSync(STORAGE_DIR)) {
       fs.mkdirSync(STORAGE_DIR, { recursive: true });

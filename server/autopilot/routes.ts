@@ -56,7 +56,7 @@ import {
   getAllPublishedOwnerArticles,
   getFreshPublicArticles,
   loadAutopilotStore,
-  saveAutopilotStore,
+  persistAutopilotStore,
 } from './store.ts';
 import {
   type AutopilotSource,
@@ -67,8 +67,26 @@ import {
   VALID_FINANCIAL_CATEGORIES,
 } from './types.ts';
 
-export function createAutopilotRouter(): express.Router {
+async function persistRouteStore(
+  store: ReturnType<typeof loadAutopilotStore>,
+  res: express.Response,
+  persistStore: typeof persistAutopilotStore
+): Promise<boolean> {
+  try {
+    await persistStore(store);
+    return true;
+  } catch {
+    res.status(503).json({
+      ok: false,
+      error: 'Durable storage is unavailable. The change was not confirmed as saved; please retry after storage recovers.',
+    });
+    return false;
+  }
+}
+
+export function createAutopilotRouter(options: { persistStore?: typeof persistAutopilotStore } = {}): express.Router {
   const router = express.Router();
+  const persistStore = options.persistStore || persistAutopilotStore;
 
   // Public read-only endpoint returning ONLY published articles strictly within the latest 10 days (no ownerId, no drafts)
   router.get('/public/published', (_req, res) => {
@@ -205,7 +223,7 @@ export function createAutopilotRouter(): express.Router {
     });
   });
 
-  router.post('/autopilot/sync-known-articles', (req, res) => {
+  router.post('/autopilot/sync-known-articles', async (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const articles = Array.isArray(body.articles) ? body.articles : [];
     const store = loadAutopilotStore();
@@ -223,7 +241,7 @@ export function createAutopilotRouter(): express.Router {
       }
     }
     store.knownExternalArticles = Array.from(map.values()).slice(0, 300);
-    saveAutopilotStore(store);
+    if (!(await persistRouteStore(store, res, persistStore))) return;
     res.json({ ok: true, count: store.knownExternalArticles.length });
   });
 
@@ -384,7 +402,7 @@ export function createAutopilotRouter(): express.Router {
     };
 
     store.sources.unshift(source);
-    saveAutopilotStore(store);
+    if (!(await persistRouteStore(store, res, persistStore))) return;
     res.status(201).json({ ok: true, source });
   });
 
@@ -432,7 +450,7 @@ export function createAutopilotRouter(): express.Router {
       source.defaultCategory = body.defaultCategory as FinancialCategoryLabel;
     }
 
-    saveAutopilotStore(store);
+    if (!(await persistRouteStore(store, res, persistStore))) return;
     res.json({ ok: true, source });
   });
 
@@ -450,19 +468,19 @@ export function createAutopilotRouter(): express.Router {
       source.lastStatus = 'ok';
       source.lastError = null;
       source.itemsDiscoveredCount = items.length;
-      saveAutopilotStore(store);
+      if (!(await persistRouteStore(store, res, persistStore))) return;
       res.json({ ok: true, source, itemCount: items.length, sampleHeadlines: items.slice(0, 3) });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       source.lastCheckedAt = new Date().toISOString();
       source.lastStatus = 'error';
       source.lastError = msg;
-      saveAutopilotStore(store);
+      if (!(await persistRouteStore(store, res, persistStore))) return;
       res.status(502).json({ ok: false, error: msg, source });
     }
   });
 
-  router.delete('/autopilot/sources/:id', (req, res) => {
+  router.delete('/autopilot/sources/:id', async (req, res) => {
     const store = loadAutopilotStore();
     const before = store.sources.length;
     store.sources = store.sources.filter((s) => s.id !== req.params.id);
@@ -470,7 +488,7 @@ export function createAutopilotRouter(): express.Router {
       res.status(404).json({ ok: false, error: 'Source not found.' });
       return;
     }
-    saveAutopilotStore(store);
+    if (!(await persistRouteStore(store, res, persistStore))) return;
     res.json({ ok: true });
   });
 
@@ -530,7 +548,7 @@ export function createAutopilotRouter(): express.Router {
     });
   });
 
-  router.put('/autopilot/settings', (req, res) => {
+  router.put('/autopilot/settings', async (req, res) => {
     const store = loadAutopilotStore();
     const body = req.body && typeof req.body === 'object' ? req.body : {};
 
@@ -593,7 +611,7 @@ export function createAutopilotRouter(): express.Router {
     }
 
     computeUpdatedScheduleAfterSettingsChange(store);
-    saveAutopilotStore(store);
+    if (!(await persistRouteStore(store, res, persistStore))) return;
 
     res.json({ ok: true, settings: store.settings });
   });
@@ -629,7 +647,7 @@ export function createAutopilotRouter(): express.Router {
 
     const store = loadAutopilotStore();
     store.settings.security = stamped;
-    saveAutopilotStore(store);
+    if (!(await persistRouteStore(store, res, persistStore))) return;
 
     try {
       await saveSecuritySettingsToAdminFirestore(stamped);
@@ -727,7 +745,7 @@ export function createAutopilotRouter(): express.Router {
   });
 
   // Explicit interactive activity heartbeat (never called during idle polling)
-  router.post('/autopilot/sessions/activity', (req, res) => {
+  router.post('/autopilot/sessions/activity', async (req, res) => {
     const current = res.locals.adminSession as AdminSessionRecord | undefined;
     if (!current) {
       res.status(401).json({
@@ -738,7 +756,7 @@ export function createAutopilotRouter(): express.Router {
       return;
     }
 
-    const updated = touchAdminSessionActivity({
+    const updated = await touchAdminSessionActivity({
       sessionId: current.sessionId,
       observedIp: resolveTrustedClientIp(req),
     });
@@ -770,7 +788,7 @@ export function createAutopilotRouter(): express.Router {
       return;
     }
 
-    const { revokedCount } = revokeAllOtherOwnerSessions({
+    const { revokedCount } = await revokeAllOtherOwnerSessions({
       ownerUid,
       currentSessionId: current.sessionId,
       actorIp: resolveTrustedClientIp(req),
@@ -802,7 +820,7 @@ export function createAutopilotRouter(): express.Router {
       return;
     }
 
-    const outcome = revokeSingleAdminSession({
+    const outcome = await revokeSingleAdminSession({
       ownerUid,
       targetSessionId: req.params.id,
       actorSessionId: current.sessionId,
@@ -833,7 +851,7 @@ export function createAutopilotRouter(): express.Router {
     });
   });
 
-  router.post('/autopilot/sessions/logout', (req, res) => {
+  router.post('/autopilot/sessions/logout', async (req, res) => {
     const ownerUid = String(res.locals.verifiedOwnerUid || '');
     const current = res.locals.adminSession as AdminSessionRecord | undefined;
     const body = req.body && typeof req.body === 'object' ? req.body : {};
@@ -841,7 +859,7 @@ export function createAutopilotRouter(): express.Router {
       body.reason === 'inactivity-timeout' ? 'inactivity-timeout' : 'manual-logout';
 
     if (current) {
-      revokeSingleAdminSession({
+      await revokeSingleAdminSession({
         ownerUid,
         targetSessionId: current.sessionId,
         actorSessionId: current.sessionId,

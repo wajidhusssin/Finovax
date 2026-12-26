@@ -123,6 +123,39 @@ async function runAudit() {
 
   try {
     // =======================================================================
+    // 0. Dashboard data integrity and accessible navigation
+    // =======================================================================
+    console.log('\\n0. Audit: Dashboard Metric Integrity & Navigation Accessibility');
+    const dashboardOverviewSrc = fs.readFileSync(
+      path.join(REPO_ROOT, 'src/components/dashboard/DashboardOverview.tsx'),
+      'utf8'
+    );
+    const ownerDashboardSrc = fs.readFileSync(
+      path.join(REPO_ROOT, 'src/pages/OwnerDashboardPage.tsx'),
+      'utf8'
+    );
+    assert.doesNotMatch(
+      dashboardOverviewSrc,
+      /DEMO_OVERVIEW_METRICS|DEMO_WEEKLY_PERFORMANCE|DemoPerformanceChart/
+    );
+    for (const label of ['Affiliate Clicks', 'Conversions', 'Pending Commissions', 'Paid Commissions']) {
+      const escapedLabel = label.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\  const pass = (label: string) => {
+    passed += 1;
+    console.log(`  [PASS] ${label}`);
+  };
+
+  try {
+');
+      assert.match(
+        dashboardOverviewSrc,
+        new RegExp(`label: '${escapedLabel}',[\\s\\S]{0,260}isUnavailable: true`)
+      );
+    }
+    assert.match(ownerDashboardSrc, /aria-current=\\{active \\? 'page' : undefined\\}/);
+    assert.match(ownerDashboardSrc, /focus-visible:ring-2 focus-visible:ring-\\[#10B981\\]/);
+    pass('Sample affiliate performance is excluded, all four unverified metrics remain unavailable, and selected navigation exposes keyboard/accessibility state');
+
+    // =======================================================================
     // 1. Pause and resume AI Autopilot
     // =======================================================================
     console.log('\n1. Audit: Pause and Resume AI Autopilot');

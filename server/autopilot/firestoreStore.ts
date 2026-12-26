@@ -145,13 +145,16 @@ export function getAdminFirestore(): Firestore | null {
   try {
     const appName = 'finovax-admin-app';
     const existing = getApps().find((a) => a.name === appName);
+    const emulatorMode = Boolean(process.env.FIRESTORE_EMULATOR_HOST?.trim());
     const app =
       existing ||
       initializeApp(
-        {
-          credential: cert(serviceAccount as unknown as { projectId: string; clientEmail: string; privateKey: string }),
-          projectId: serviceAccount.project_id,
-        },
+        emulatorMode
+          ? { projectId: serviceAccount.project_id }
+          : {
+              credential: cert(serviceAccount as unknown as { projectId: string; clientEmail: string; privateKey: string }),
+              projectId: serviceAccount.project_id,
+            },
         appName
       );
 

@@ -12,7 +12,7 @@ import {
   sanitizeAdminAutoLogoutSettings,
 } from '../../src/utils/adminSecuritySettings.ts';
 import { getAdminFirestore } from './firestoreStore.ts';
-import { loadCompleteAutopilotStateFromFirestore, saveCompleteAutopilotStateToFirestore } from './firestoreRepository.ts';
+import { loadCompleteAutopilotStateFromFirestore, loadSettingsFromFirestore, migrateAutopilotStateCreateOnly, saveCompleteAutopilotStateToFirestore } from './firestoreRepository.ts';
 import type {
   AutopilotArticleDraft,
   AutopilotExecutionLog,
@@ -268,6 +268,25 @@ export async function initializeAutopilotStore(): Promise<AutopilotStoreState> {
       throw new Error('Firestore storage was requested but Firebase Admin Firestore is not configured.');
     }
     try {
+      let migrationSummary: { created: number; existing: number; tombstoned: number } | null = null;
+      if (process.env.FINOVAX_AUTOPILOT_MIGRATE_JSON === 'true') {
+        if (!fs.existsSync(STORE_PATH)) {
+          throw new Error('JSON migration was explicitly requested, but no legacy store file exists at the configured path.');
+        }
+        // Parse first so malformed legacy data cannot silently become a fresh empty store.
+        JSON.parse(fs.readFileSync(STORE_PATH, 'utf8'));
+        activeStorageMode = null;
+        memoryStore = null;
+        const legacyState = cloneStoreState(loadAutopilotStore());
+        activeStorageMode = 'firestore';
+        migrationSummary = await migrateAutopilotStateCreateOnly(db, legacyState);
+        console.info('FinovaX legacy migration completed (create-only):', migrationSummary);
+      }
+
+      const remoteSettings = await loadSettingsFromFirestore(db);
+      if (!remoteSettings) {
+        throw new Error('The owner autopilot settings document is missing or not owned by the configured owner. Initialize settings or run an explicitly approved create-only JSON migration before switching storage.');
+      }
       const hydrated = await loadCompleteAutopilotStateFromFirestore(db, buildInitialStore());
       firestoreDb = db;
       memoryStore = hydrated;

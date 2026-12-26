@@ -173,7 +173,7 @@ export function DashboardOverview({
       value: String(totalOffers),
       note: offerNote,
       badge: offerBadge,
-      isDemo: false,
+      isUnavailable: false,
       icon: Briefcase,
     },
     {
@@ -181,7 +181,7 @@ export function DashboardOverview({
       value: String(activeOffers),
       note: `${totalOffers - activeOffers} inactive / paused`,
       badge: offerBadge,
-      isDemo: false,
+      isUnavailable: false,
       icon: CheckCircle2,
     },
     {
@@ -189,7 +189,7 @@ export function DashboardOverview({
       value: String(totalArticles),
       note: `${localDrafts.length} workspace · ${archivedBaselineCount} private baseline`,
       badge: 'Archive + Drafts',
-      isDemo: false,
+      isUnavailable: false,
       icon: FileText,
     },
     {
@@ -197,7 +197,7 @@ export function DashboardOverview({
       value: String(publishedArticles),
       note: 'Live on public Blog (10-day window)',
       badge: '10-Day Live',
-      isDemo: false,
+      isUnavailable: false,
       icon: BookOpen,
     },
     {
@@ -205,7 +205,7 @@ export function DashboardOverview({
       value: '—',
       note: 'Unavailable until affiliate click postbacks are connected',
       badge: 'Tracking not connected',
-      isDemo: true,
+      isUnavailable: true,
       icon: MousePointerClick,
     },
     {
@@ -213,7 +213,7 @@ export function DashboardOverview({
       value: '—',
       note: 'Unavailable until verified conversion events are received',
       badge: 'Tracking not connected',
-      isDemo: true,
+      isUnavailable: true,
       icon: Target,
     },
     {
@@ -221,7 +221,7 @@ export function DashboardOverview({
       value: '—',
       note: 'No verified commission ledger is connected',
       badge: 'Not connected',
-      isDemo: true,
+      isUnavailable: true,
       icon: Clock,
     },
     {
@@ -229,14 +229,14 @@ export function DashboardOverview({
       value: '—',
       note: 'No verified payout records are connected',
       badge: 'Not connected',
-      isDemo: true,
+      isUnavailable: true,
       icon: DollarSign,
     },
   ];
 
   return (
     <div className="space-y-6">
-      {/* Database Architecture & Demo Data Indicator */}
+      {/* Storage Status & Data Integrity Indicator */}
       <div className="fintech-card p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-start gap-3.5">
           <div className="w-10 h-10 rounded-xl bg-[#10B981]/12 text-[#059669] flex items-center justify-center shrink-0">
@@ -250,11 +250,7 @@ export function DashboardOverview({
             <p className="font-display font-bold text-[#10243A]">{dbStatus.statusTitle}</p>
             <p>{dbStatus.statusMessage}</p>
             <p className="text-xs text-slate-500">
-              Affiliate Clicks, Conversions, Pending Commissions, and Paid Commissions remain{' '}
-              <span className="font-semibold text-[#10243A]">
-                demo placeholders only (not real earnings)
-              </span>{' '}
-              until live affiliate network postbacks are connected.
+              Affiliate click, conversion, and commission reporting remains unavailable until verified network events and payout records are connected.
             </p>
           </div>
         </div>
@@ -677,7 +673,7 @@ export function DashboardOverview({
                   </span>
                   <span
                     className={`inline-block text-[11px] font-semibold ${
-                      card.isDemo ? 'text-amber-700' : 'text-[#059669]'
+                      card.isUnavailable ? 'text-slate-500' : 'text-[#059669]'
                     }`}
                   >
                     {card.badge}
@@ -685,8 +681,8 @@ export function DashboardOverview({
                 </div>
                 <div
                   className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                    card.isDemo
-                      ? 'bg-amber-50 text-amber-700 border border-amber-200/70'
+                    card.isUnavailable
+                      ? 'bg-slate-100 text-slate-500 border border-slate-200'
                       : 'bg-[#10B981]/10 text-[#059669] border border-[#10B981]/20'
                   }`}
                 >

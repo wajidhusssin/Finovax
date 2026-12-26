@@ -465,7 +465,10 @@ export async function verifyPresentedAdminSession(params: {
       record.revokeReason = 'expired';
       record.revokedAt = new Date(nowMs).toISOString();
       saveAutopilotStore(store);
-      void saveAdminSessionToAdminFirestore(record).catch(() => {});
+      const persisted = await saveAdminSessionToAdminFirestore(record);
+      if (isAutopilotFirestoreMode() && !persisted) {
+        throw new Error('Expired admin session could not be saved to durable Firestore storage.');
+      }
     }
     return {
       ok: false,

@@ -16,6 +16,7 @@ export function FirestoreHealthPanel({ authMode }: FirestoreHealthPanelProps) {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [initializing, setInitializing] = useState(false);
+  const connected = status?.configured && status?.reachable;
 
   const refresh = useCallback(async () => {
     if (authMode !== 'firebase') return;
@@ -51,7 +52,6 @@ export function FirestoreHealthPanel({ authMode }: FirestoreHealthPanelProps) {
   }, [authMode, connected, refresh, status?.settingsDocumentExists]);
 
 
-  const connected = status?.configured && status?.reachable;
   return (
     <section className="mb-6 rounded-2xl border border-[#263449] bg-[#151F30] p-5 shadow-sm" aria-labelledby="firestore-health-title">
       <div className="flex flex-wrap items-center justify-between gap-3">

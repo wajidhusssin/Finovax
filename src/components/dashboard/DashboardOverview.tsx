@@ -24,7 +24,7 @@ import {
   Target,
   X,
 } from 'lucide-react';
-import { DEMO_OVERVIEW_METRICS, DEMO_WEEKLY_PERFORMANCE } from '../../data/dashboardDemo';
+
 import { AutopilotOverviewResponse } from '../../services/autopilotService';
 import { DatabaseRuntimeStatus } from '../../services/database/databaseService';
 import {
@@ -39,7 +39,7 @@ import {
   summarizeAffiliateOfferAlerts,
   summarizeQualityAndValidation,
 } from '../../utils/dashboardAutopilotAlerts';
-import { CategoryOffersChart, DemoPerformanceChart } from './DashboardCharts';
+import { CategoryOffersChart } from './DashboardCharts';
 import { PublishConfirmDetails, PublishConfirmModal } from './PublishConfirmModal';
 
 interface DashboardOverviewProps {
@@ -202,33 +202,33 @@ export function DashboardOverview({
     },
     {
       label: 'Affiliate Clicks',
-      value: DEMO_OVERVIEW_METRICS.totalAffiliateClicks.toLocaleString('en-US'),
-      note: 'Not real · Sample placeholder',
-      badge: 'Demo Data',
+      value: '—',
+      note: 'Unavailable until affiliate click postbacks are connected',
+      badge: 'Tracking not connected',
       isDemo: true,
       icon: MousePointerClick,
     },
     {
       label: 'Conversions',
-      value: String(DEMO_OVERVIEW_METRICS.approvedConversions),
-      note: 'Not real · Sample placeholder',
-      badge: 'Demo Data',
+      value: '—',
+      note: 'Unavailable until verified conversion events are received',
+      badge: 'Tracking not connected',
       isDemo: true,
       icon: Target,
     },
     {
       label: 'Pending Commissions',
-      value: DEMO_OVERVIEW_METRICS.pendingCommissionsLabel,
-      note: 'Not real · Sample placeholder',
-      badge: 'Demo Data',
+      value: '—',
+      note: 'No verified commission ledger is connected',
+      badge: 'Not connected',
       isDemo: true,
       icon: Clock,
     },
     {
       label: 'Paid Commissions',
-      value: DEMO_OVERVIEW_METRICS.paidCommissionsLabel,
-      note: 'Not real · Sample placeholder',
-      badge: 'Demo Data',
+      value: '—',
+      note: 'No verified payout records are connected',
+      badge: 'Not connected',
       isDemo: true,
       icon: DollarSign,
     },
@@ -836,8 +836,36 @@ export function DashboardOverview({
 
       {/* Charts Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-7">
-          <DemoPerformanceChart data={DEMO_WEEKLY_PERFORMANCE} />
+        <div className="lg:col-span-7 fintech-card p-5 sm:p-6 flex flex-col justify-between gap-5">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center shrink-0">
+              <Activity className="w-5 h-5" aria-hidden="true" />
+            </div>
+            <div className="space-y-1">
+              <h2 className="font-display text-base font-bold text-[#10243A]">
+                Affiliate Performance
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-600">
+                Live performance charts will appear after verified affiliate network events are connected.
+              </p>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {[
+              { label: 'Clicks', detail: 'Awaiting click postbacks' },
+              { label: 'Conversions', detail: 'Awaiting conversion events' },
+              { label: 'Commissions', detail: 'Awaiting verified ledger' },
+            ].map((item) => (
+              <div key={item.label} className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                <p className="text-xs font-semibold text-slate-500">{item.label}</p>
+                <p className="mt-2 text-xl font-bold text-slate-400 tabular-nums">—</p>
+                <p className="mt-1 text-[11px] leading-relaxed text-slate-500">{item.detail}</p>
+              </div>
+            ))}
+          </div>
+          <p className="text-[11px] text-slate-500">
+            Sample/demo performance figures are intentionally excluded from the owner dashboard.
+          </p>
         </div>
         <div className="lg:col-span-5">
           <CategoryOffersChart offers={offers} />

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'url';
 import { createAutopilotRouter } from './server/autopilot/routes.ts';
 import { startAutopilotScheduler } from './server/autopilot/scheduler.ts';
 import { resolveExpressTrustProxySetting } from './server/autopilot/sessionManager.ts';
+import { initializeAutopilotStore } from './server/autopilot/store.ts';
 import {
   getPublishedAutopilotArticleBySlug,
   getPublishedAutopilotArticles,
@@ -288,6 +289,8 @@ function isRateLimited(clientKey: string): boolean {
 }
 
 async function startServer() {
+  // Hydrate durable state before mounting routes or accepting public requests.
+  await initializeAutopilotStore();
   const app = express();
   app.set('trust proxy', resolveExpressTrustProxySetting());
   app.use(express.json({ limit: '256kb' }));
@@ -538,8 +541,8 @@ async function startServer() {
       );
   });
 
-  app.listen(PORT, '0.0.0.0', () => {
-    startAutopilotScheduler();
+  app.listen(PORT, '0.0.0.0', async () => {
+    await startAutopilotScheduler();
     console.log(`FinovaX server listening on http://0.0.0.0:${PORT}`);
   });
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AlertCircle, CheckCircle2, Database, RefreshCw, ShieldCheck } from 'lucide-react';
-import { fetchFirestoreHealthStatus } from '../../services/autopilotService';
+import { fetchFirestoreHealthStatus, initializeMissingAutopilotSettings } from '../../services/autopilotService';
 
 interface FirestoreHealthPanelProps {
   authMode: 'firebase' | 'demo-local';
@@ -15,6 +15,8 @@ export function FirestoreHealthPanel({ authMode }: FirestoreHealthPanelProps) {
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [initializing, setInitializing] = useState(false);
+  const connected = status?.configured && status?.reachable;
 
   const refresh = useCallback(async () => {
     if (authMode !== 'firebase') return;
@@ -35,7 +37,21 @@ export function FirestoreHealthPanel({ authMode }: FirestoreHealthPanelProps) {
     void refresh();
   }, [refresh]);
 
-  const connected = status?.configured && status?.reachable;
+  const initializeSettings = useCallback(async () => {
+    if (authMode !== 'firebase' || !connected || status?.settingsDocumentExists !== false) return;
+    setInitializing(true);
+    setError(null);
+    try {
+      await initializeMissingAutopilotSettings();
+      await refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to initialize autopilot settings.');
+    } finally {
+      setInitializing(false);
+    }
+  }, [authMode, connected, refresh, status?.settingsDocumentExists]);
+
+
   return (
     <section className="mb-6 rounded-2xl border border-[#263449] bg-[#151F30] p-5 shadow-sm" aria-labelledby="firestore-health-title">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -45,7 +61,7 @@ export function FirestoreHealthPanel({ authMode }: FirestoreHealthPanelProps) {
           </div>
           <div>
             <h2 id="firestore-health-title" className="text-sm font-semibold text-white">Firebase / Firestore Health</h2>
-            <p className="mt-0.5 text-xs text-[#94A3B8]">Owner-only connection check · read-only</p>
+            <p className="mt-0.5 text-xs text-[#94A3B8]">Owner-only connection check · safe setup available if missing</p>
           </div>
         </div>
         <button type="button" onClick={() => void refresh()} disabled={loading || authMode !== 'firebase'} className="inline-flex items-center gap-2 rounded-lg border border-[#334155] px-3 py-2 text-xs font-semibold text-white transition-colors hover:border-[#10B981] disabled:cursor-not-allowed disabled:opacity-50">
@@ -74,7 +90,15 @@ export function FirestoreHealthPanel({ authMode }: FirestoreHealthPanelProps) {
               </span>
             )}
           </div>
-          {status?.readOnly && <p className="text-xs text-[#94A3B8]">This check only reads the autopilot settings document. It does not create, edit, or delete Firestore data.</p>}
+          {status?.readOnly && <p className="text-xs text-[#94A3B8]">The health check is read-only. If settings are missing, you can create just that one document below; existing data is never overwritten.</p>}
+          {connected && status?.settingsDocumentExists === false && (
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3">
+              <p className="text-xs text-amber-200">The autopilot settings document is missing. Initialize it safely with autopilot paused and Approval mode.</p>
+              <button type="button" onClick={() => void initializeSettings()} disabled={initializing || loading} className="mt-3 inline-flex items-center gap-2 rounded-lg bg-[#10B981] px-3 py-2 text-xs font-semibold text-[#07131A] disabled:cursor-not-allowed disabled:opacity-50">
+                {initializing ? 'Initializing…' : 'Initialize Paused Settings'}
+              </button>
+            </div>
+          )}
           {error && <p role="alert" className="text-xs text-amber-300">{error}</p>}
         </div>
       )}

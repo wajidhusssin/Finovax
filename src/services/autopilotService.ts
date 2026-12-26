@@ -398,6 +398,19 @@ export function fetchFirestoreHealthStatus(): Promise<FirestoreHealthResponse> {
   return apiRequest<FirestoreHealthResponse>('/api/autopilot/firestore-health');
 }
 
+export function initializeMissingAutopilotSettings(): Promise<{
+  ok: boolean;
+  created: boolean;
+  alreadyExists: boolean;
+  automationEnabled: false;
+  mode: 'Approval';
+}> {
+  return apiRequest('/api/autopilot/firestore/initialize-settings', {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
+}
+
 export async function fetchArchivedBaselineArticles(): Promise<BlogArticle[]> {
   const data = await apiRequest<{ ok: boolean; articles: BlogArticle[] }>(
     '/api/autopilot/archived-baseline'

@@ -97,6 +97,7 @@ import {
 } from '../services/autopilotService';
 import { AutopilotSubTab } from '../utils/dashboardAutopilotAlerts';
 import { DashboardOverview } from '../components/dashboard/DashboardOverview';
+import { FirestoreHealthPanel } from '../components/dashboard/FirestoreHealthPanel';
 import { InactivityWarningModal } from '../components/dashboard/InactivityWarningModal';
 import { ManageOffersSection } from '../components/dashboard/ManageOffersSection';
 import {
@@ -1569,7 +1570,9 @@ export function OwnerDashboardPage({
         {/* Section Content */}
         <main className="dashboard-workspace flex-1 p-4 sm:p-6 lg:p-8 max-w-[1320px] w-full mx-auto">
           {activeSection === 'overview' && (
-            <DashboardOverview
+            <>
+              <FirestoreHealthPanel authMode={session.authMode} />
+              <DashboardOverview
               offers={offers}
               localDrafts={localDrafts}
               freshPublicCount={freshPublicArticleCount}
@@ -1588,7 +1591,8 @@ export function OwnerDashboardPage({
               onRefreshAutopilot={refreshAutopilotOverview}
               onOpenAutopilotTab={navigateToAutopilotTab}
               onSelectSection={setActiveSection}
-            />
+              />
+            </>
           )}
 
           {activeSection === 'ai-article-autopilot' && (

@@ -386,6 +386,18 @@ export function fetchAutopilotOverview(): Promise<AutopilotOverviewResponse> {
   return apiRequest<AutopilotOverviewResponse>('/api/autopilot/overview');
 }
 
+export interface FirestoreHealthResponse {
+  ok: boolean;
+  configured: boolean;
+  reachable: boolean;
+  settingsDocumentExists?: boolean;
+  readOnly?: boolean;
+}
+
+export function fetchFirestoreHealthStatus(): Promise<FirestoreHealthResponse> {
+  return apiRequest<FirestoreHealthResponse>('/api/autopilot/firestore-health');
+}
+
 export async function fetchArchivedBaselineArticles(): Promise<BlogArticle[]> {
   const data = await apiRequest<{ ok: boolean; articles: BlogArticle[] }>(
     '/api/autopilot/archived-baseline'

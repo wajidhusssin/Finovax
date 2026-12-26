@@ -104,6 +104,8 @@ try {
   const draft = drafts.find((item) => item.id === draftId);
   if (!draft || draft.status !== 'Awaiting Approval') throw new Error('Private draft round-trip failed.');
   if (typeof draft.updatedAt !== 'string') throw new Error('Firestore draft timestamp was not normalized.');
+  const transactionalArticle = await db.collection(FIRESTORE_AI_COLLECTIONS.contentArticles).doc(draftId).get();
+  if (transactionalArticle.exists) throw new Error('Private draft storage leaked into the transactional article collection.');
   if (queue.some((item) => item.id === foreignQueueId)) throw new Error('Owner isolation failed for queue reads.');
   if (quotas[quotaId]?.aiPublishedCount !== 1) throw new Error('Weekly quota hydration failed.');
   if (locks[lockId]?.leaseId !== 'emulator-lease') throw new Error('Scheduler lock hydration failed.');

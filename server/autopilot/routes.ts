@@ -69,10 +69,11 @@ import {
 
 async function persistRouteStore(
   store: ReturnType<typeof loadAutopilotStore>,
-  res: express.Response
+  res: express.Response,
+  persistStore: typeof persistAutopilotStore
 ): Promise<boolean> {
   try {
-    await persistAutopilotStore(store);
+    await persistStore(store);
     return true;
   } catch {
     res.status(503).json({
@@ -83,8 +84,9 @@ async function persistRouteStore(
   }
 }
 
-export function createAutopilotRouter(): express.Router {
+export function createAutopilotRouter(options: { persistStore?: typeof persistAutopilotStore } = {}): express.Router {
   const router = express.Router();
+  const persistStore = options.persistStore || persistAutopilotStore;
 
   // Public read-only endpoint returning ONLY published articles strictly within the latest 10 days (no ownerId, no drafts)
   router.get('/public/published', (_req, res) => {
@@ -239,7 +241,7 @@ export function createAutopilotRouter(): express.Router {
       }
     }
     store.knownExternalArticles = Array.from(map.values()).slice(0, 300);
-    if (!(await persistRouteStore(store, res))) return;
+    if (!(await persistRouteStore(store, res, persistStore))) return;
     res.json({ ok: true, count: store.knownExternalArticles.length });
   });
 
@@ -400,7 +402,7 @@ export function createAutopilotRouter(): express.Router {
     };
 
     store.sources.unshift(source);
-    if (!(await persistRouteStore(store, res))) return;
+    if (!(await persistRouteStore(store, res, persistStore))) return;
     res.status(201).json({ ok: true, source });
   });
 
@@ -448,7 +450,7 @@ export function createAutopilotRouter(): express.Router {
       source.defaultCategory = body.defaultCategory as FinancialCategoryLabel;
     }
 
-    if (!(await persistRouteStore(store, res))) return;
+    if (!(await persistRouteStore(store, res, persistStore))) return;
     res.json({ ok: true, source });
   });
 
@@ -466,14 +468,14 @@ export function createAutopilotRouter(): express.Router {
       source.lastStatus = 'ok';
       source.lastError = null;
       source.itemsDiscoveredCount = items.length;
-      if (!(await persistRouteStore(store, res))) return;
+      if (!(await persistRouteStore(store, res, persistStore))) return;
       res.json({ ok: true, source, itemCount: items.length, sampleHeadlines: items.slice(0, 3) });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       source.lastCheckedAt = new Date().toISOString();
       source.lastStatus = 'error';
       source.lastError = msg;
-      if (!(await persistRouteStore(store, res))) return;
+      if (!(await persistRouteStore(store, res, persistStore))) return;
       res.status(502).json({ ok: false, error: msg, source });
     }
   });
@@ -486,7 +488,7 @@ export function createAutopilotRouter(): express.Router {
       res.status(404).json({ ok: false, error: 'Source not found.' });
       return;
     }
-    if (!(await persistRouteStore(store, res))) return;
+    if (!(await persistRouteStore(store, res, persistStore))) return;
     res.json({ ok: true });
   });
 
@@ -609,7 +611,7 @@ export function createAutopilotRouter(): express.Router {
     }
 
     computeUpdatedScheduleAfterSettingsChange(store);
-    if (!(await persistRouteStore(store, res))) return;
+    if (!(await persistRouteStore(store, res, persistStore))) return;
 
     res.json({ ok: true, settings: store.settings });
   });
@@ -645,7 +647,7 @@ export function createAutopilotRouter(): express.Router {
 
     const store = loadAutopilotStore();
     store.settings.security = stamped;
-    if (!(await persistRouteStore(store, res))) return;
+    if (!(await persistRouteStore(store, res, persistStore))) return;
 
     try {
       await saveSecuritySettingsToAdminFirestore(stamped);

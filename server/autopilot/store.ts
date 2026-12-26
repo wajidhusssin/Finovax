@@ -249,7 +249,14 @@ function cloneStoreState(state: AutopilotStoreState): AutopilotStoreState {
  * is explicit and fails closed; it never falls back to the ephemeral JSON adapter.
  */
 export async function initializeAutopilotStore(): Promise<AutopilotStoreState> {
-  const requestedMode = (process.env.FINOVAX_AUTOPILOT_STORAGE || 'json').trim().toLowerCase();
+  const configuredMode = process.env.FINOVAX_AUTOPILOT_STORAGE?.trim().toLowerCase();
+  if (process.env.NODE_ENV === 'production' && !configuredMode) {
+    throw new Error('Production startup requires FINOVAX_AUTOPILOT_STORAGE=firestore; JSON storage is limited to explicit local/test use.');
+  }
+  const requestedMode = (configuredMode || 'json').trim().toLowerCase();
+  if (process.env.NODE_ENV === 'production' && requestedMode !== 'firestore') {
+    throw new Error('Production cannot start with the ephemeral JSON autopilot store. Configure Firestore storage explicitly.');
+  }
   if (requestedMode !== 'json' && requestedMode !== 'firestore') {
     throw new Error('FINOVAX_AUTOPILOT_STORAGE must be either "json" or "firestore".');
   }

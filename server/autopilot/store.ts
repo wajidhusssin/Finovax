@@ -386,6 +386,10 @@ export function loadAutopilotStore(): AutopilotStoreState {
 
 export function saveAutopilotStore(state: AutopilotStoreState): void {
   memoryStore = state;
+  // SessionManager uses this synchronous compatibility API. Its session and
+  // security-event mutations have dedicated Admin Firestore writers; never
+  // create a misleading ephemeral JSON copy while Firestore is authoritative.
+  if (activeStorageMode === 'firestore') return;
   try {
     if (!fs.existsSync(STORAGE_DIR)) {
       fs.mkdirSync(STORAGE_DIR, { recursive: true });

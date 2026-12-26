@@ -754,7 +754,7 @@ export function createAutopilotRouter(): express.Router {
       return;
     }
 
-    const updated = touchAdminSessionActivity({
+    const updated = await touchAdminSessionActivity({
       sessionId: current.sessionId,
       observedIp: resolveTrustedClientIp(req),
     });
@@ -786,7 +786,7 @@ export function createAutopilotRouter(): express.Router {
       return;
     }
 
-    const { revokedCount } = revokeAllOtherOwnerSessions({
+    const { revokedCount } = await revokeAllOtherOwnerSessions({
       ownerUid,
       currentSessionId: current.sessionId,
       actorIp: resolveTrustedClientIp(req),
@@ -818,7 +818,7 @@ export function createAutopilotRouter(): express.Router {
       return;
     }
 
-    const outcome = revokeSingleAdminSession({
+    const outcome = await revokeSingleAdminSession({
       ownerUid,
       targetSessionId: req.params.id,
       actorSessionId: current.sessionId,
@@ -857,7 +857,7 @@ export function createAutopilotRouter(): express.Router {
       body.reason === 'inactivity-timeout' ? 'inactivity-timeout' : 'manual-logout';
 
     if (current) {
-      revokeSingleAdminSession({
+      await revokeSingleAdminSession({
         ownerUid,
         targetSessionId: current.sessionId,
         actorSessionId: current.sessionId,

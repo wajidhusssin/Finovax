@@ -140,21 +140,25 @@ export function getAdminFirestoreStatus(): {
 export function getAdminFirestore(): Firestore | null {
   if (cachedAdminDb) return cachedAdminDb;
 
-  const serviceAccount = resolveServiceAccount();
-  if (!serviceAccount) return null;
+  const emulatorHost = process.env.FIRESTORE_EMULATOR_HOST?.trim();
+  const emulatorMode = Boolean(emulatorHost);
+  const serviceAccount = emulatorMode ? null : resolveServiceAccount();
+  if (!emulatorMode && !serviceAccount) return null;
 
   try {
     const appName = 'finovax-admin-app';
     const existing = getApps().find((a) => a.name === appName);
-    const emulatorMode = Boolean(process.env.FIRESTORE_EMULATOR_HOST?.trim());
+    const projectId = emulatorMode
+      ? process.env.GCLOUD_PROJECT || process.env.GOOGLE_CLOUD_PROJECT || 'finovax-repository-test'
+      : serviceAccount!.project_id;
     const app =
       existing ||
       initializeApp(
         emulatorMode
-          ? { projectId: serviceAccount.project_id }
+          ? { projectId }
           : {
               credential: cert(serviceAccount as unknown as { projectId: string; clientEmail: string; privateKey: string }),
-              projectId: serviceAccount.project_id,
+              projectId,
             },
         appName
       );

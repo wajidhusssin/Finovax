@@ -49,6 +49,14 @@ If the legacy JSON file or a recoverable backup cannot be verified, stop. Do not
 - This is an intentional fail-closed availability tradeoff. A restart must be coordinated with the owner and should occur only after Firestore availability is restored.
 - The emulator regression test forces an oversized-document write failure, then verifies a later valid snapshot is rejected and its record is absent from Firestore.
 
+## Snapshot atomicity limitation
+
+- A complete-state snapshot reconciles multiple Firestore collections using separate batches and parallel collection operations. Firestore does not make those cross-collection batches one atomic transaction.
+- If one collection write fails after another collection's batch has committed, the failed snapshot may leave a partially updated durable state. The process-level failure latch prevents later snapshots in that process from compounding the state, but it cannot roll back writes that already committed.
+- The current emulator regression verifies that a failed snapshot blocks later writes; it does **not** prove cross-collection rollback or all-or-nothing snapshot semantics.
+- Treat this as a known pre-cutover consistency risk. Before relying on atomic whole-store snapshots, design and test a versioned snapshot/manifest or equivalent commit-pointer architecture, including safe hydration and cleanup/retention. Do not attempt a naive single Firestore batch: record counts can exceed Firestore's 500-write limit.
+- Until that architecture is implemented and validated, preserve the verified backup, keep automation paused, and do not describe the store as transactionally atomic.
+
 ## Rollback
 
 - Do not switch production back to JSON merely by changing an environment variable: Render's filesystem may be ephemeral and the JSON snapshot may be stale.
@@ -57,4 +65,4 @@ If the legacy JSON file or a recoverable backup cannot be verified, stop. Do not
 
 ## Current readiness
 
-As of this runbook's creation, the PR implementation has passed its Firestore Emulator, typecheck, build, autopilot, owner API, and topic relevance/freshness checks. Production Firestore settings, the legacy JSON file on the live instance, a recoverable backup, and the coordinated Render environment change have **not** been verified. The cutover is therefore **not ready**.
+The latest PR validation passed the Firestore Emulator integration tests (including the write-failure latch probe), TypeScript validation, production build, autopilot regression tests, owner API regression tests, and topic relevance/freshness tests (CI run #91). Production Firestore settings, the legacy JSON file on the live instance, a recoverable backup, and the coordinated Render environment change have **not** been verified. The cutover is therefore **not ready**.

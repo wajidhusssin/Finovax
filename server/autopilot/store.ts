@@ -287,6 +287,9 @@ export async function initializeAutopilotStore(): Promise<AutopilotStoreState> {
       if (!remoteSettings) {
         throw new Error('The owner autopilot settings document is missing or not owned by the configured owner. Initialize settings or run an explicitly approved create-only JSON migration before switching storage.');
       }
+      if (remoteSettings.automationEnabled !== false || remoteSettings.mode !== 'Approval') {
+        throw new Error('Firestore cutover is blocked until the owner settings are verified as Schedule Paused and Approval mode. No settings were changed automatically.');
+      }
       const hydrated = await loadCompleteAutopilotStateFromFirestore(db, buildInitialStore());
       firestoreDb = db;
       memoryStore = hydrated;

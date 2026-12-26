@@ -330,7 +330,6 @@ export async function persistAutopilotStore(state: AutopilotStoreState): Promise
     // Do not replace the shared in-memory object: other in-flight handlers may
     // still hold references to it. The caller receives the storage failure.
     // A later successful snapshot can reconcile the current in-memory state.
-    void baselineSnapshot;
     throw error;
   }
 }

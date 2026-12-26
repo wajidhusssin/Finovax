@@ -25,6 +25,7 @@ const quotaId = `${suffix}-week`;
 const lockId = `${suffix}-slot`;
 const foreignQueueId = `${suffix}-foreign`;
 const staleSourceId = `${suffix}-stale-source`;
+const legacyArticleId = `${suffix}-legacy-article`;
 const legacyQueueId = `${suffix}-legacy-queue`;
 
 const source = {
@@ -79,6 +80,29 @@ try {
     leaseExpiresAt: Timestamp.fromDate(new Date(Date.now() + 60_000)),
     updatedAt: Timestamp.fromDate(new Date()),
   });
+  await db.collection(FIRESTORE_AI_COLLECTIONS.contentArticles).doc(legacyArticleId).set({
+    ownerId: AUTHORIZED_OWNER_UID,
+    sourceType: 'ai',
+    slug: 'legacy-emulator-article',
+    title: 'Legacy Firestore article',
+    seoTitle: 'Legacy Firestore article',
+    seoDescription: 'Legacy record migration test',
+    keywords: ['legacy'],
+    categoryLabel: 'Credit Cards',
+    categorySlug: 'credit-cards',
+    readTime: '4 min read',
+    excerpt: 'Legacy article excerpt',
+    bodyMarkdown: 'Legacy article body',
+    keyTakeaways: [],
+    faqs: [],
+    sourceReferences: [],
+    internalLinks: [],
+    qualityScore: 90,
+    status: 'Published',
+    publishedAt: Timestamp.fromDate(new Date()),
+    createdAt: Timestamp.fromDate(new Date()),
+    updatedAt: Timestamp.fromDate(new Date()),
+  });
   await db.collection(FIRESTORE_AI_COLLECTIONS.aiResearchQueue).doc(foreignQueueId).set({
     ownerId: 'another-owner',
     id: foreignQueueId,
@@ -103,6 +127,10 @@ try {
   }
   const draft = drafts.find((item) => item.id === draftId);
   if (!draft || draft.status !== 'Awaiting Approval') throw new Error('Private draft round-trip failed.');
+  const legacyDraft = drafts.find((item) => item.id === legacyArticleId);
+  if (!legacyDraft || legacyDraft.status !== 'Published' || typeof legacyDraft.publishedAt !== 'string') {
+    throw new Error('Legacy transactional article was not hydrated into a complete private draft.');
+  }
   if (typeof draft.updatedAt !== 'string') throw new Error('Firestore draft timestamp was not normalized.');
   const transactionalArticle = await db.collection(FIRESTORE_AI_COLLECTIONS.contentArticles).doc(draftId).get();
   if (transactionalArticle.exists) throw new Error('Private draft storage leaked into the transactional article collection.');
@@ -163,6 +191,7 @@ try {
   if (!hydrated.sources.some((item) => item.id === sourceId)) throw new Error('Complete state hydration lost a source.');
   if (hydrated.sources.some((item) => item.id === staleSourceId)) throw new Error('Tombstoned source was resurrected.');
   if (!hydrated.drafts.some((item) => item.id === draftId)) throw new Error('Complete state hydration lost a private draft.');
+  if (!hydrated.drafts.some((item) => item.id === legacyArticleId)) throw new Error('Complete state hydration lost a legacy private article.');
   if (!hydrated.weeklyQuotas?.[quotaId]) throw new Error('Complete state hydration lost weekly quota state.');
   if (!hydrated.schedulerLocks?.[lockId]) throw new Error('Complete state hydration lost scheduler lease state.');
 
@@ -176,6 +205,7 @@ try {
     db.collection(FIRESTORE_AI_COLLECTIONS.aiResearchQueue).doc(queueId).delete(),
     db.collection(FIRESTORE_AI_COLLECTIONS.aiActivityLogs).doc(logId).delete(),
     db.collection(FIRESTORE_AI_COLLECTIONS.aiAutopilotDrafts).doc(draftId).delete(),
+    db.collection(FIRESTORE_AI_COLLECTIONS.contentArticles).doc(legacyArticleId).delete(),
     db.collection(FIRESTORE_AI_COLLECTIONS.aiWeeklyQuotas).doc(quotaId).delete(),
     db.collection(FIRESTORE_AI_COLLECTIONS.aiSchedulerLocks).doc(lockId).delete(),
     db.collection(FIRESTORE_AI_COLLECTIONS.aiResearchQueue).doc(foreignQueueId).delete(),

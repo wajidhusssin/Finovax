@@ -187,13 +187,89 @@ async function readOwnerDocuments<T>(
 }
 
 /** Load private owner drafts; public projections remain a separate collection. */
+function mapLegacyContentArticleToDraft(raw: Record<string, unknown>, id: string): AutopilotArticleDraft {
+  const title = typeof raw.title === 'string' && raw.title.trim() ? raw.title : 'Untitled legacy article';
+  const createdAt = typeof raw.createdAt === 'string' ? raw.createdAt : new Date().toISOString();
+  const excerpt = typeof raw.excerpt === 'string' ? raw.excerpt : '';
+  const qualityCheck = raw.qualityCheck && typeof raw.qualityCheck === 'object'
+    ? raw.qualityCheck as AutopilotArticleDraft['qualityCheck']
+    : {
+        overallScore: Number(raw.qualityScore ?? 0),
+        passed: Number(raw.qualityScore ?? 0) >= 85,
+        riskLevel: 'low' as const,
+        requiresOwnerApproval: true,
+        summary: 'Imported from the existing private Firestore article record.',
+        checks: [],
+        warnings: [],
+        blockingIssues: [],
+      };
+  const allowedStatuses = ['Draft', 'Awaiting Approval', 'Approved', 'Scheduled', 'Published', 'Rejected'];
+  const status = allowedStatuses.includes(String(raw.status))
+    ? raw.status as AutopilotArticleDraft['status'] : 'Draft';
+  const modeCreated = ['Manual', 'Approval', 'Controlled Auto-Publish'].includes(String(raw.modeCreated))
+    ? raw.modeCreated as AutopilotArticleDraft['modeCreated'] : 'Approval';
+
+  return {
+    id,
+    sourceType: raw.sourceType === 'manual' ? 'manual' : 'ai',
+    researchItemId: typeof raw.researchItemId === 'string' ? raw.researchItemId : null,
+    firestoreArticleId: id,
+    slug: typeof raw.slug === 'string' && raw.slug ? raw.slug : `finovax-legacy-${id}`,
+    canonicalPath: typeof raw.canonicalPath === 'string' ? raw.canonicalPath : undefined,
+    title,
+    seoTitle: typeof raw.seoTitle === 'string' ? raw.seoTitle : title,
+    seoDescription: typeof raw.seoDescription === 'string' ? raw.seoDescription : excerpt,
+    keywords: Array.isArray(raw.keywords) ? raw.keywords as string[] : [],
+    tags: Array.isArray(raw.tags) ? raw.tags as string[] : undefined,
+    seoMetadata: raw.seoMetadata as AutopilotArticleDraft['seoMetadata'],
+    categoryLabel: (typeof raw.categoryLabel === 'string' ? raw.categoryLabel : 'Credit Cards') as AutopilotArticleDraft['categoryLabel'],
+    categorySlug: (typeof raw.categorySlug === 'string' ? raw.categorySlug : 'credit-cards') as AutopilotArticleDraft['categorySlug'],
+    readTime: typeof raw.readTime === 'string' ? raw.readTime : '5 min read',
+    excerpt,
+    bodyMarkdown: typeof raw.bodyMarkdown === 'string' ? raw.bodyMarkdown : '',
+    keyTakeaways: Array.isArray(raw.keyTakeaways) ? raw.keyTakeaways as string[] : [],
+    faqs: Array.isArray(raw.faqs) ? raw.faqs as AutopilotArticleDraft['faqs'] : [],
+    sourceReferences: Array.isArray(raw.sourceReferences) ? raw.sourceReferences as AutopilotArticleDraft['sourceReferences'] : [],
+    internalLinks: Array.isArray(raw.internalLinks) ? raw.internalLinks as AutopilotArticleDraft['internalLinks'] : [],
+    offerMeta: raw.offerMeta as AutopilotArticleDraft['offerMeta'],
+    qualityCheck,
+    status,
+    modeCreated,
+    scheduleSlotKey: typeof raw.scheduleSlotKey === 'string' ? raw.scheduleSlotKey : null,
+    scheduledFor: typeof raw.scheduledFor === 'string' ? raw.scheduledFor : null,
+    publishedAt: typeof raw.publishedAt === 'string' ? raw.publishedAt : null,
+    expiresAt: typeof raw.expiresAt === 'string' ? raw.expiresAt : null,
+    sourcePublishedAt: typeof raw.sourcePublishedAt === 'string' ? raw.sourcePublishedAt : null,
+    sourceUrlHash: typeof raw.sourceUrlHash === 'string' ? raw.sourceUrlHash : null,
+    reviewerName: typeof raw.reviewerName === 'string' ? raw.reviewerName : undefined,
+    reviewerRole: typeof raw.reviewerRole === 'string' ? raw.reviewerRole : undefined,
+    lastReviewedAt: typeof raw.lastReviewedAt === 'string' ? raw.lastReviewedAt : null,
+    createdAt,
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : createdAt,
+    firestoreSyncedAt: typeof raw.firestoreSyncedAt === 'string' ? raw.firestoreSyncedAt : null,
+    autoPublished: Boolean(raw.autoPublished),
+    failureNote: typeof raw.failureNote === 'string' ? raw.failureNote : null,
+  };
+}
+
+/**
+ * Read complete private snapshots first, then recover older records from the
+ * pre-migration contentArticles collection. New snapshots win on matching IDs.
+ */
 export async function loadDraftRecordsFromFirestore(
   db: Firestore
 ): Promise<AutopilotArticleDraft[]> {
-  return readOwnerDocuments<AutopilotArticleDraft>(
-    db,
-    FIRESTORE_AI_COLLECTIONS.aiAutopilotDrafts
-  );
+  const [fullSnapshots, legacySnapshots] = await Promise.all([
+    readOwnerDocuments<AutopilotArticleDraft>(db, FIRESTORE_AI_COLLECTIONS.aiAutopilotDrafts),
+    readOwnerDocuments<Record<string, unknown>>(db, FIRESTORE_AI_COLLECTIONS.contentArticles),
+  ]);
+  const merged = new Map<string, AutopilotArticleDraft>();
+  for (const legacy of legacySnapshots) {
+    const id = String((legacy as Record<string, unknown>).id || '');
+    if (id) merged.set(id, mapLegacyContentArticleToDraft(legacy, id));
+  }
+  for (const draft of fullSnapshots) merged.set(draft.id, draft);
+  return Array.from(merged.values());
 }
 
 /** Read transaction-managed quota counters without replacing their atomic writer. */

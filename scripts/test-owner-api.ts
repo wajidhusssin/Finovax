@@ -79,6 +79,13 @@ async function runOwnerApiTests() {
     const app = express();
     app.use(express.json({ limit: '256kb' }));
     app.use('/api', createAutopilotRouter());
+    let injectedPersistenceFailureObserved = false;
+    app.use('/failure-api', createAutopilotRouter({
+      persistStore: async () => {
+        injectedPersistenceFailureObserved = true;
+        throw new Error('simulated durable storage outage');
+      },
+    }));
 
     server = http.createServer(app);
     await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', () => resolve()));
@@ -144,6 +151,18 @@ async function runOwnerApiTests() {
     assert.equal(unauthRun.status, 401, 'Unauthenticated POST /api/autopilot/run must return HTTP 401');
     assert.equal(unauthRun.data.ok, false);
     console.log(`  [PASS] Unauthenticated POST /api/autopilot/run -> HTTP ${unauthRun.status}`);
+
+    // Test 5: a durable-store failure must never be reported as a successful settings save.
+    const failedSave = await jsonRequest(baseUrl, '/failure-api/autopilot/settings', {
+      method: 'PUT',
+      headers: OWNER_HEADERS,
+      body: { mode: 'Manual' },
+    });
+    assert.equal(injectedPersistenceFailureObserved, true, 'Injected persistence adapter must be called');
+    assert.equal(failedSave.status, 503, 'A durable persistence failure must return HTTP 503');
+    assert.equal(failedSave.data.ok, false, 'A failed durable save must not report ok=true');
+    assert.match(failedSave.data.error, /not confirmed as saved/i, 'Failure response must clearly state save was not confirmed');
+    console.log('  [PASS] PUT /autopilot/settings with simulated storage outage -> HTTP 503 (not reported as saved)');
 
     assert.equal(fs.existsSync(tempStorePath), true, 'Temporary isolated store must remain accessible during test run');
   } catch (err) {

@@ -354,7 +354,7 @@ export async function loadCompleteAutopilotStateFromFirestore(
     await Promise.all([
       loadVisibleRecords<AutopilotSource>(db, 'sources', tombstones),
       loadVisibleRecords<ResearchQueueItem>(db, 'researchQueue', tombstones),
-      loadVisibleRecords<AutopilotArticleDraft>(db, 'drafts', tombstones),
+      loadDraftRecordsFromFirestore(db).then((rows) => rows.filter((row) => !tombstones.has('drafts__' + row.id))),
       loadVisibleRecords<AutopilotExecutionLog>(db, 'logs', tombstones),
       loadVisibleRecords<WeeklyQuotaRecord & { id: string }>(db, 'weeklyQuotas', tombstones),
       loadVisibleRecords<SchedulerLockRecord & { id: string }>(db, 'schedulerLocks', tombstones),

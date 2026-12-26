@@ -41,6 +41,14 @@ If the legacy JSON file or a recoverable backup cannot be verified, stop. Do not
 - [ ] Confirm no feed scan, AI generation, publish action, or schedule activation occurred.
 - [ ] Retain the verified backup until the owner explicitly accepts the cutover and the retention period ends.
 
+## Runtime durable-write failure behavior
+
+- The process latches Firestore persistence as failed after the first rejected complete-state snapshot.
+- Every subsequent complete-state snapshot is rejected without attempting another Firestore write. This prevents a later request from persisting mutations left behind in shared in-memory objects by the failed request.
+- The service must be restarted to recover; startup rehydrates from Firestore and clears the in-process latch only after a fresh initialization attempt. Do not clear the latch from a request handler or automatically retry a possibly contaminated in-memory snapshot.
+- This is an intentional fail-closed availability tradeoff. A restart must be coordinated with the owner and should occur only after Firestore availability is restored.
+- The emulator regression test forces an oversized-document write failure, then verifies a later valid snapshot is rejected and its record is absent from Firestore.
+
 ## Rollback
 
 - Do not switch production back to JSON merely by changing an environment variable: Render's filesystem may be ephemeral and the JSON snapshot may be stale.

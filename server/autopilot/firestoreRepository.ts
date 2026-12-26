@@ -50,6 +50,12 @@ async function upsertOwnerRecords<T extends PersistableRecord>(
         },
         { merge: true }
       );
+      const collectionKey = collectionName === DOMAIN_COLLECTIONS.sources ? 'sources'
+        : collectionName === DOMAIN_COLLECTIONS.researchQueue ? 'researchQueue'
+        : collectionName === DOMAIN_COLLECTIONS.logs ? 'logs' : null;
+      if (collectionKey) {
+        batch.delete(db.collection('aiAutopilotTombstones').doc(collectionKey + '__' + record.id));
+      }
     }
     await batch.commit();
     written += chunk.length;
@@ -133,14 +139,14 @@ export async function saveDraftRecordToFirestore(
   record: Record<string, unknown>
 ): Promise<void> {
   if (!id || id.includes('/')) throw new Error('A persisted draft has an invalid document ID.');
-  await db.collection(FIRESTORE_AI_COLLECTIONS.contentArticles).doc(id).set(
-    {
-      ...record,
-      ownerId: AUTHORIZED_OWNER_UID,
-      updatedAt: FieldValue.serverTimestamp(),
-    },
-    { merge: true }
-  );
+  const batch = db.batch();
+  batch.set(db.collection(FIRESTORE_AI_COLLECTIONS.contentArticles).doc(id), {
+    ...record,
+    ownerId: AUTHORIZED_OWNER_UID,
+    updatedAt: FieldValue.serverTimestamp(),
+  }, { merge: true });
+  batch.delete(db.collection('aiAutopilotTombstones').doc('drafts__' + id));
+  await batch.commit();
 }
 
 

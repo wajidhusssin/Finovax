@@ -288,7 +288,7 @@ export async function loadCompleteAutopilotStateFromFirestore(
 
   const state: AutopilotStoreState = {
     ...initial,
-    sources: sources.length ? sources : initial.sources,
+    sources: sources.length ? sources : [...tombstones].some((key) => key.startsWith('sources__')) ? [] : initial.sources,
     researchQueue,
     drafts,
     settings: settings ? {
@@ -311,8 +311,12 @@ export async function loadCompleteAutopilotStateFromFirestore(
       return [key, { ...row, slotKey: key }];
     })),
     pausedOfferIds: Array.isArray(metadataData.pausedOfferIds) ? metadataData.pausedOfferIds : [],
-    adminSessions: sessions.docs.map((doc) => normalizeFirestoreValue(doc.data())) as AutopilotStoreState['adminSessions'],
-    adminSecurityEvents: securityEvents.docs.map((doc) => normalizeFirestoreValue(doc.data())) as AutopilotStoreState['adminSecurityEvents'],
+    adminSessions: sessions.docs
+      .filter((doc) => !tombstones.has('adminSessions__' + doc.id))
+      .map((doc) => normalizeFirestoreValue({ ...doc.data(), sessionId: doc.id })) as AutopilotStoreState['adminSessions'],
+    adminSecurityEvents: securityEvents.docs
+      .filter((doc) => !tombstones.has('adminSecurityEvents__' + doc.id))
+      .map((doc) => normalizeFirestoreValue({ ...doc.data(), id: doc.id })) as AutopilotStoreState['adminSecurityEvents'],
   };
   return state;
 }

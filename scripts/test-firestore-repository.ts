@@ -25,6 +25,7 @@ const quotaId = `${suffix}-week`;
 const lockId = `${suffix}-slot`;
 const foreignQueueId = `${suffix}-foreign`;
 const staleSourceId = `${suffix}-stale-source`;
+const legacyQueueId = `${suffix}-legacy-queue`;
 
 const source = {
   id: sourceId, name: 'Emulator test source', organization: 'Test', url: 'https://example.test/feed',
@@ -119,6 +120,30 @@ try {
     collectionKey: 'sources',
     recordId: staleSourceId,
   });
+  const migrationResult = await repository.migrateAutopilotStateCreateOnly(db, {
+    version: 1,
+    sources: [{ ...source, name: 'Legacy value must not overwrite Firestore' }, {
+      ...source, id: staleSourceId, name: 'Tombstoned legacy source',
+    }],
+    researchQueue: [{ ...queueItem, id: legacyQueueId, headline: 'Legacy topic imported once' }],
+    drafts: [],
+    settings: { ...DEFAULT_AUTOPILOT_SETTINGS, mode: 'Manual' },
+    logs: [],
+    knownExternalArticles: [{ title: 'Legacy metadata', slug: 'legacy-metadata' }],
+    weeklyQuotas: {},
+    schedulerLocks: {},
+    pausedOfferIds: [],
+    adminSessions: [],
+    adminSecurityEvents: [],
+  });
+  if (migrationResult.created < 2) throw new Error('Create-only migration did not import missing records.');
+  const preservedSource = await db.collection(FIRESTORE_AI_COLLECTIONS.aiContentSources).doc(sourceId).get();
+  if (preservedSource.data()?.name !== source.name) throw new Error('Create-only migration overwrote an existing source.');
+  const migratedQueue = await db.collection(FIRESTORE_AI_COLLECTIONS.aiResearchQueue).doc(legacyQueueId).get();
+  if (!migratedQueue.exists) throw new Error('Create-only migration did not import a missing queue record.');
+  const preservedSettings = await repository.loadSettingsFromFirestore(db);
+  if (preservedSettings?.mode !== 'Approval') throw new Error('Create-only migration overwrote existing settings.');
+
   const hydrated = await repository.loadCompleteAutopilotStateFromFirestore(db, {
     version: 1,
     sources: [],
@@ -152,6 +177,8 @@ try {
     db.collection(FIRESTORE_AI_COLLECTIONS.aiWeeklyQuotas).doc(quotaId).delete(),
     db.collection(FIRESTORE_AI_COLLECTIONS.aiSchedulerLocks).doc(lockId).delete(),
     db.collection(FIRESTORE_AI_COLLECTIONS.aiResearchQueue).doc(foreignQueueId).delete(),
+    db.collection(FIRESTORE_AI_COLLECTIONS.aiResearchQueue).doc(legacyQueueId).delete(),
+    db.collection('aiAutopilotMetadata').doc(AUTHORIZED_OWNER_UID).delete(),
     db.collection(FIRESTORE_AI_COLLECTIONS.aiContentSources).doc(staleSourceId).delete(),
     db.collection('aiAutopilotTombstones').doc('sources__' + staleSourceId).delete(),
   ]);

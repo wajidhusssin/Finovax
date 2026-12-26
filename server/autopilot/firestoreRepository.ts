@@ -378,10 +378,7 @@ export async function saveCompleteAutopilotStateToFirestore(
     reconcileOwnerRecords(db, 'researchQueue', state.researchQueue),
     reconcileOwnerRecords(db, 'drafts', state.drafts),
     reconcileOwnerRecords(db, 'logs', state.logs.slice(0, 120)),
-    reconcileOwnerRecords(db, 'weeklyQuotas', Object.values(state.weeklyQuotas || {}).map((row) => ({ ...row, id: row.isoWeekKey }))),
-    reconcileOwnerRecords(db, 'schedulerLocks', Object.values(state.schedulerLocks || {}).map((row) => ({ ...row, id: row.slotKey }))),
-    reconcileOwnerRecords(db, 'adminSessions', (state.adminSessions || []).map((row) => ({ ...row, id: row.sessionId }))),
-    reconcileOwnerRecords(db, 'adminSecurityEvents', (state.adminSecurityEvents || []).map((row) => ({ ...row, id: row.id }))),
+    // Quotas and scheduler leases are transaction-owned; generic snapshots must never overwrite them.
     saveSettingsToFirestore(db, state.settings),
     db.collection(METADATA_COLLECTION).doc(AUTHORIZED_OWNER_UID).set({
       ownerId: AUTHORIZED_OWNER_UID,

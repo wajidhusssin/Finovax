@@ -743,7 +743,7 @@ export function createAutopilotRouter(): express.Router {
   });
 
   // Explicit interactive activity heartbeat (never called during idle polling)
-  router.post('/autopilot/sessions/activity', (req, res) => {
+  router.post('/autopilot/sessions/activity', async (req, res) => {
     const current = res.locals.adminSession as AdminSessionRecord | undefined;
     if (!current) {
       res.status(401).json({
@@ -849,7 +849,7 @@ export function createAutopilotRouter(): express.Router {
     });
   });
 
-  router.post('/autopilot/sessions/logout', (req, res) => {
+  router.post('/autopilot/sessions/logout', async (req, res) => {
     const ownerUid = String(res.locals.verifiedOwnerUid || '');
     const current = res.locals.adminSession as AdminSessionRecord | undefined;
     const body = req.body && typeof req.body === 'object' ? req.body : {};

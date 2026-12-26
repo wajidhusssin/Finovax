@@ -122,10 +122,8 @@ async function runAudit() {
   };
 
   try {
-    // =======================================================================
-    // 0. Dashboard data integrity and accessible navigation
-    // =======================================================================
-    console.log('\\n0. Audit: Dashboard Metric Integrity & Navigation Accessibility');
+    // Dashboard data integrity and accessible navigation regression checks.
+    console.log('0. Audit: Dashboard Metric Integrity & Navigation Accessibility');
     const dashboardOverviewSrc = fs.readFileSync(
       path.join(REPO_ROOT, 'src/components/dashboard/DashboardOverview.tsx'),
       'utf8'
@@ -139,21 +137,16 @@ async function runAudit() {
       /DEMO_OVERVIEW_METRICS|DEMO_WEEKLY_PERFORMANCE|DemoPerformanceChart/
     );
     for (const label of ['Affiliate Clicks', 'Conversions', 'Pending Commissions', 'Paid Commissions']) {
-      const escapedLabel = label.replace(/[.*+?^${}()|[\\]\\\\]/g, '\\\\  const pass = (label: string) => {
-    passed += 1;
-    console.log(`  [PASS] ${label}`);
-  };
-
-  try {
-');
-      assert.match(
-        dashboardOverviewSrc,
-        new RegExp(`label: '${escapedLabel}',[\\s\\S]{0,260}isUnavailable: true`)
+      const metricStart = dashboardOverviewSrc.indexOf(`label: '${label}'`);
+      assert.notEqual(metricStart, -1, `Missing dashboard metric: ${label}`);
+      assert.ok(
+        dashboardOverviewSrc.slice(metricStart, metricStart + 260).includes('isUnavailable: true'),
+        `${label} must remain unavailable until verified tracking is connected`
       );
     }
-    assert.match(ownerDashboardSrc, /aria-current=\\{active \\? 'page' : undefined\\}/);
-    assert.match(ownerDashboardSrc, /focus-visible:ring-2 focus-visible:ring-\\[#10B981\\]/);
-    pass('Sample affiliate performance is excluded, all four unverified metrics remain unavailable, and selected navigation exposes keyboard/accessibility state');
+    assert.ok(ownerDashboardSrc.includes("aria-current={active ? 'page' : undefined}"));
+    assert.ok(ownerDashboardSrc.includes('focus-visible:ring-2 focus-visible:ring-[#10B981]'));
+    pass('Unverified affiliate metrics stay unavailable and navigation retains accessible current-page and keyboard-focus states');
 
     // =======================================================================
     // 1. Pause and resume AI Autopilot

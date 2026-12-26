@@ -1423,11 +1423,12 @@ export function OwnerDashboardPage({
             <button
               key={item.id}
               type="button"
+              aria-current={active ? 'page' : undefined}
               onClick={() => {
                 setActiveSection(item.id);
                 setMobileNavOpen(false);
               }}
-              className={`group relative w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-[13px] font-medium transition-all duration-150 cursor-pointer text-left ${
+              className={`group relative w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-[13px] font-medium transition-all duration-150 cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#10B981] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0A101C] ${
                 active
                   ? 'bg-[#10B981]/20 text-white font-semibold border border-[#10B981]/40 shadow-xs'
                   : 'text-[#94A3B8] border border-transparent hover:bg-[#151F30] hover:text-white'

@@ -173,7 +173,7 @@ try {
     db.collection(FIRESTORE_AI_COLLECTIONS.aiContentSources).doc(sourceId).delete(),
     db.collection(FIRESTORE_AI_COLLECTIONS.aiResearchQueue).doc(queueId).delete(),
     db.collection(FIRESTORE_AI_COLLECTIONS.aiActivityLogs).doc(logId).delete(),
-    db.collection(FIRESTORE_AI_COLLECTIONS.contentArticles).doc(draftId).delete(),
+    db.collection(FIRESTORE_AI_COLLECTIONS.aiAutopilotDrafts).doc(draftId).delete(),
     db.collection(FIRESTORE_AI_COLLECTIONS.aiWeeklyQuotas).doc(quotaId).delete(),
     db.collection(FIRESTORE_AI_COLLECTIONS.aiSchedulerLocks).doc(lockId).delete(),
     db.collection(FIRESTORE_AI_COLLECTIONS.aiResearchQueue).doc(foreignQueueId).delete(),

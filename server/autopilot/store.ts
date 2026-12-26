@@ -316,12 +316,10 @@ export async function persistAutopilotStore(state: AutopilotStoreState): Promise
     throw new Error('Firestore autopilot storage has not been initialized.');
   }
 
-  const baselineSnapshot = persistedFirestoreSnapshot;
-  const snapshot = cloneStoreState(state);
+    const snapshot = cloneStoreState(state);
   const operation = firestoreWriteQueue.then(async () => {
     await saveCompleteAutopilotStateToFirestore(firestoreDb!, snapshot);
     persistedFirestoreSnapshot = cloneStoreState(snapshot);
-    memoryStore = cloneStoreState(snapshot);
   });
   firestoreWriteQueue = operation.catch(() => {
     // Keep the queue usable; the caller still receives the original rejection.
@@ -329,9 +327,10 @@ export async function persistAutopilotStore(state: AutopilotStoreState): Promise
   try {
     await operation;
   } catch (error) {
-    if (persistedFirestoreSnapshot === baselineSnapshot) {
-      memoryStore = cloneStoreState(baselineSnapshot);
-    }
+    // Do not replace the shared in-memory object: other in-flight handlers may
+    // still hold references to it. The caller receives the storage failure.
+    // A later successful snapshot can reconcile the current in-memory state.
+    void baselineSnapshot;
     throw error;
   }
 }

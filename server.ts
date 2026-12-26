@@ -541,8 +541,9 @@ async function startServer() {
       );
   });
 
-  app.listen(PORT, '0.0.0.0', async () => {
-    await startAutopilotScheduler();
+  // Start the scheduler only after hydration and before accepting traffic.
+  await startAutopilotScheduler();
+  app.listen(PORT, '0.0.0.0', () => {
     console.log(`FinovaX server listening on http://0.0.0.0:${PORT}`);
   });
 }

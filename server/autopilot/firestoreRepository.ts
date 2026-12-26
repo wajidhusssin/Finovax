@@ -105,8 +105,6 @@ export async function saveSettingsToFirestore(
     {
       ownerId: AUTHORIZED_OWNER_UID,
       ...settings,
-      automationEnabled: false,
-      mode: 'Approval',
       updatedAt: FieldValue.serverTimestamp(),
     },
     { merge: true }

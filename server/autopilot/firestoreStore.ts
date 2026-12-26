@@ -40,6 +40,7 @@ const __dirname = path.dirname(__filename);
 export const FIRESTORE_AI_COLLECTIONS = {
   admins: 'admins',
   contentArticles: 'contentArticles',
+  aiAutopilotDrafts: 'aiAutopilotDrafts',
   publicArticles: 'publicArticles',
   aiResearchQueue: 'aiResearchQueue',
   aiContentSources: 'aiContentSources',

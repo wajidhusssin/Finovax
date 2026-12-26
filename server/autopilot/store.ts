@@ -324,6 +324,10 @@ export async function initializeAutopilotStore(): Promise<AutopilotStoreState> {
 }
 
 /** Persist a mutation and resolve only after durable storage has committed. */
+export function isAutopilotFirestoreMode(): boolean {
+  return activeStorageMode === 'firestore';
+}
+
 export async function persistAutopilotStore(state: AutopilotStoreState): Promise<void> {
   if (activeStorageMode !== 'firestore') {
     saveAutopilotStore(state);

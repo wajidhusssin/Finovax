@@ -11,6 +11,8 @@ import {
   DEFAULT_ADMIN_AUTO_LOGOUT_SETTINGS,
   sanitizeAdminAutoLogoutSettings,
 } from '../../src/utils/adminSecuritySettings.ts';
+import { getAdminFirestore } from './firestoreStore.ts';
+import { loadCompleteAutopilotStateFromFirestore, saveCompleteAutopilotStateToFirestore } from './firestoreRepository.ts';
 import type {
   AutopilotArticleDraft,
   AutopilotExecutionLog,
@@ -232,9 +234,84 @@ function buildInitialStore(): AutopilotStoreState {
 }
 
 let memoryStore: AutopilotStoreState | null = null;
+type AutopilotStorageMode = 'json' | 'firestore';
+let activeStorageMode: AutopilotStorageMode | null = null;
+let firestoreDb: ReturnType<typeof getAdminFirestore> = null;
+let persistedFirestoreSnapshot: AutopilotStoreState | null = null;
+let firestoreWriteQueue: Promise<void> = Promise.resolve();
+
+function cloneStoreState(state: AutopilotStoreState): AutopilotStoreState {
+  return JSON.parse(JSON.stringify(state)) as AutopilotStoreState;
+}
+
+/**
+ * Must complete before routes are mounted or the scheduler starts. Firestore mode
+ * is explicit and fails closed; it never falls back to the ephemeral JSON adapter.
+ */
+export async function initializeAutopilotStore(): Promise<AutopilotStoreState> {
+  const requestedMode = (process.env.FINOVAX_AUTOPILOT_STORAGE || 'json').trim().toLowerCase();
+  if (requestedMode !== 'json' && requestedMode !== 'firestore') {
+    throw new Error('FINOVAX_AUTOPILOT_STORAGE must be either "json" or "firestore".');
+  }
+  activeStorageMode = requestedMode;
+
+  if (activeStorageMode === 'firestore') {
+    const db = getAdminFirestore();
+    if (!db) {
+      throw new Error('Firestore storage was requested but Firebase Admin Firestore is not configured.');
+    }
+    try {
+      const hydrated = await loadCompleteAutopilotStateFromFirestore(db, buildInitialStore());
+      firestoreDb = db;
+      memoryStore = hydrated;
+      persistedFirestoreSnapshot = cloneStoreState(hydrated);
+      return memoryStore;
+    } catch (error) {
+      firestoreDb = null;
+      memoryStore = null;
+      persistedFirestoreSnapshot = null;
+      throw new Error(`Firestore autopilot hydration failed; refusing JSON fallback: ${error instanceof Error ? error.message : 'unknown storage error'}`);
+    }
+  }
+
+  firestoreDb = null;
+  persistedFirestoreSnapshot = null;
+  memoryStore = null;
+  return loadAutopilotStore();
+}
+
+/** Persist a mutation and resolve only after durable storage has committed. */
+export async function persistAutopilotStore(state: AutopilotStoreState): Promise<void> {
+  if (activeStorageMode !== 'firestore') {
+    saveAutopilotStore(state);
+    return;
+  }
+  if (!firestoreDb || !persistedFirestoreSnapshot) {
+    throw new Error('Firestore autopilot storage has not been initialized.');
+  }
+
+  const snapshot = cloneStoreState(state);
+  const operation = firestoreWriteQueue.then(async () => {
+    await saveCompleteAutopilotStateToFirestore(firestoreDb!, snapshot);
+    persistedFirestoreSnapshot = cloneStoreState(snapshot);
+    memoryStore = cloneStoreState(snapshot);
+  });
+  firestoreWriteQueue = operation.catch(() => {
+    // Keep the queue usable; the caller still receives the original rejection.
+  });
+  try {
+    await operation;
+  } catch (error) {
+    memoryStore = cloneStoreState(persistedFirestoreSnapshot);
+    throw error;
+  }
+}
 
 export function loadAutopilotStore(): AutopilotStoreState {
   if (memoryStore) return memoryStore;
+  if (activeStorageMode === 'firestore') {
+    throw new Error('Firestore autopilot storage must be initialized before accessing the store.');
+  }
   try {
     if (fs.existsSync(STORE_PATH)) {
       const raw = fs.readFileSync(STORE_PATH, 'utf8');

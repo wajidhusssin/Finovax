@@ -11,7 +11,8 @@ const repository = await import('../server/autopilot/firestoreRepository.ts');
 const { FIRESTORE_AI_COLLECTIONS } = await import('../server/autopilot/firestoreStore.ts');
 const { AUTHORIZED_OWNER_UID } = await import('../server/autopilot/backendValidator.ts');
 const { Timestamp } = await import('firebase-admin/firestore');
-const { DEFAULT_AUTOPILOT_SETTINGS } = await import('../server/autopilot/store.ts');
+process.env.FINOVAX_AUTOPILOT_STORAGE = 'firestore';
+const { DEFAULT_AUTOPILOT_SETTINGS, initializeAutopilotStore, loadAutopilotStore, persistAutopilotStore } = await import('../server/autopilot/store.ts');
 
 const db = getAdminFirestore();
 if (!db) throw new Error('Firestore Emulator could not be initialized.');
@@ -198,6 +199,26 @@ try {
   const stored = await db.collection(FIRESTORE_AI_COLLECTIONS.aiResearchQueue).doc(queueId).get();
   if (stored.data()?.ownerId !== AUTHORIZED_OWNER_UID) throw new Error('Owner scope was not applied.');
 
+  // Exercise the store-level serialized write queue with overlapping snapshots.
+  // Both snapshots include both records, so a lost/reordered write is detectable.
+  await initializeAutopilotStore();
+  const baseline = loadAutopilotStore();
+  const concurrentSourceA = { ...source, id: `${suffix}-concurrent-a`, name: 'Concurrent source A' };
+  const concurrentSourceB = { ...source, id: `${suffix}-concurrent-b`, name: 'Concurrent source B' };
+  const firstSnapshot = JSON.parse(JSON.stringify(baseline));
+  firstSnapshot.sources = [...firstSnapshot.sources, concurrentSourceA];
+  const secondSnapshot = JSON.parse(JSON.stringify(firstSnapshot));
+  secondSnapshot.sources = [...secondSnapshot.sources, concurrentSourceB];
+  await Promise.all([
+    persistAutopilotStore(firstSnapshot),
+    persistAutopilotStore(secondSnapshot),
+  ]);
+  const afterConcurrentWrites = await repository.loadSourcesFromFirestore(db);
+  if (!afterConcurrentWrites.some((item) => item.id === concurrentSourceA.id) ||
+      !afterConcurrentWrites.some((item) => item.id === concurrentSourceB.id)) {
+    throw new Error('Serialized concurrent snapshots lost a source record.');
+  }
+
   console.log('Firestore repository emulator tests passed.');
 } finally {
   await Promise.all([
@@ -212,6 +233,8 @@ try {
     db.collection(FIRESTORE_AI_COLLECTIONS.aiResearchQueue).doc(legacyQueueId).delete(),
     db.collection('aiAutopilotMetadata').doc(AUTHORIZED_OWNER_UID).delete(),
     db.collection(FIRESTORE_AI_COLLECTIONS.aiContentSources).doc(staleSourceId).delete(),
+    db.collection(FIRESTORE_AI_COLLECTIONS.aiContentSources).doc(`${suffix}-concurrent-a`).delete(),
+    db.collection(FIRESTORE_AI_COLLECTIONS.aiContentSources).doc(`${suffix}-concurrent-b`).delete(),
     db.collection('aiAutopilotTombstones').doc('sources__' + staleSourceId).delete(),
   ]);
 }

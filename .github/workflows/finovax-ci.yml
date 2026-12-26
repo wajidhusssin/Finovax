@@ -36,8 +36,17 @@ jobs:
         with:
           bun-version: latest
 
+      - name: Set up Java for Firestore Emulator
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
       - name: Install locked dependencies
         run: bun install --frozen-lockfile
+
+      - name: Firestore repository integration tests
+        run: npx --yes firebase-tools@14 emulators:exec --config firebase.emulator.json --only firestore --project finovax-repository-test "FIRESTORE_EMULATOR_HOST=127.0.0.1:8085 GCLOUD_PROJECT=finovax-repository-test bunx tsx scripts/test-firestore-repository.ts"
 
       - name: TypeScript validation
         run: bun run lint

@@ -4,6 +4,7 @@ on:
   pull_request:
     branches:
       - main
+      - feature/firestore-autopilot-durable-store
     paths:
       - "**"
       - ".github/workflows/finovax-ci.yml"

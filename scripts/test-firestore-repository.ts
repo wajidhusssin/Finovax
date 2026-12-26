@@ -1,0 +1,158 @@
+/**
+ * Firestore repository integration test.
+ * Run only against an isolated Firestore Emulator:
+ * FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 GCLOUD_PROJECT=finovax-repository-test npx tsx scripts/test-firestore-repository.ts
+ */
+process.env.FIRESTORE_EMULATOR_HOST ||= '127.0.0.1:8080';
+process.env.GCLOUD_PROJECT ||= 'finovax-repository-test';
+
+const { getAdminFirestore } = await import('../server/autopilot/firestoreStore.ts');
+const repository = await import('../server/autopilot/firestoreRepository.ts');
+const { FIRESTORE_AI_COLLECTIONS } = await import('../server/autopilot/firestoreStore.ts');
+const { AUTHORIZED_OWNER_UID } = await import('../server/autopilot/backendValidator.ts');
+const { Timestamp } = await import('firebase-admin/firestore');
+const { DEFAULT_AUTOPILOT_SETTINGS } = await import('../server/autopilot/store.ts');
+
+const db = getAdminFirestore();
+if (!db) throw new Error('Firestore Emulator could not be initialized.');
+
+const suffix = `repository-test-${Date.now()}`;
+const sourceId = `${suffix}-source`;
+const queueId = `${suffix}-queue`;
+const logId = `${suffix}-log`;
+const draftId = `${suffix}-draft`;
+const quotaId = `${suffix}-week`;
+const lockId = `${suffix}-slot`;
+const foreignQueueId = `${suffix}-foreign`;
+const staleSourceId = `${suffix}-stale-source`;
+
+const source = {
+  id: sourceId, name: 'Emulator test source', organization: 'Test', url: 'https://example.test/feed',
+  type: 'rss' as const, enabled: true, defaultCategory: 'Credit Cards' as const,
+  trustTier: 'official-gov' as const, respectRobotsTxt: true, lastCheckedAt: null,
+  lastStatus: 'never' as const, lastError: null, itemsDiscoveredCount: 0,
+};
+const queueItem = {
+  id: queueId, sourceId, sourceName: source.name, sourceOrg: source.organization,
+  sourceUrl: source.url, publishedAt: new Date().toISOString(), headline: 'Emulator test topic',
+  summarySnippet: 'Test only', suggestedCategory: 'Credit Cards' as const, status: 'queued' as const,
+  similarityScore: 0, duplicateOfTitle: null, draftId: null, error: null,
+  discoveredAt: new Date().toISOString(),
+};
+const log = {
+  id: logId, startedAt: new Date().toISOString(), finishedAt: new Date().toISOString(),
+  trigger: 'manual' as const, status: 'success' as const, sourcesChecked: 1,
+  topicsDiscovered: 1, articlesResearched: 0, draftsGenerated: 0, autoPublishedCount: 0,
+  duplicatesSkipped: 0, failedJobsCount: 0, message: 'Emulator test only', errors: [],
+};
+
+try {
+  await repository.saveSourcesToFirestore(db, [source]);
+  await repository.saveResearchQueueToFirestore(db, [queueItem]);
+  await repository.saveExecutionLogsToFirestore(db, [log]);
+  await repository.saveSettingsToFirestore(db, {
+    ...DEFAULT_AUTOPILOT_SETTINGS,
+    automationEnabled: false,
+    mode: 'Approval',
+  });
+  await repository.saveDraftRecordToFirestore(db, draftId, {
+    id: draftId,
+    title: 'Private emulator draft',
+    status: 'Awaiting Approval',
+    createdAt: new Date().toISOString(),
+  });
+  await db.collection(FIRESTORE_AI_COLLECTIONS.aiWeeklyQuotas).doc(quotaId).set({
+    ownerId: AUTHORIZED_OWNER_UID,
+    isoWeekKey: quotaId,
+    aiPublishedCount: 1,
+    updatedAt: Timestamp.fromDate(new Date()),
+  });
+  await db.collection(FIRESTORE_AI_COLLECTIONS.aiSchedulerLocks).doc(lockId).set({
+    ownerId: AUTHORIZED_OWNER_UID,
+    slotKey: lockId,
+    leaseId: 'emulator-lease',
+    status: 'running',
+    outcome: 'pending',
+    articleId: null,
+    attemptCount: 1,
+    leaseExpiresAt: Timestamp.fromDate(new Date(Date.now() + 60_000)),
+    updatedAt: Timestamp.fromDate(new Date()),
+  });
+  await db.collection(FIRESTORE_AI_COLLECTIONS.aiResearchQueue).doc(foreignQueueId).set({
+    ownerId: 'another-owner',
+    id: foreignQueueId,
+    headline: 'Must not be visible to this owner',
+  });
+
+  const [sources, queue, logs, settings, drafts, quotas, locks] = await Promise.all([
+    repository.loadSourcesFromFirestore(db),
+    repository.loadResearchQueueFromFirestore(db),
+    repository.loadExecutionLogsFromFirestore(db),
+    repository.loadSettingsFromFirestore(db),
+    repository.loadDraftRecordsFromFirestore(db),
+    repository.loadWeeklyQuotasFromFirestore(db),
+    repository.loadSchedulerLocksFromFirestore(db),
+  ]);
+
+  if (!sources.some((item) => item.id === sourceId)) throw new Error('Source round-trip failed.');
+  if (!queue.some((item) => item.id === queueId)) throw new Error('Research queue round-trip failed.');
+  if (!logs.some((item) => item.id === logId)) throw new Error('Execution log round-trip failed.');
+  if (!settings || settings.mode !== 'Approval' || settings.automationEnabled !== false) {
+    throw new Error('Settings round-trip failed.');
+  }
+  const draft = drafts.find((item) => item.id === draftId);
+  if (!draft || draft.status !== 'Awaiting Approval') throw new Error('Private draft round-trip failed.');
+  if (typeof draft.updatedAt !== 'string') throw new Error('Firestore draft timestamp was not normalized.');
+  if (queue.some((item) => item.id === foreignQueueId)) throw new Error('Owner isolation failed for queue reads.');
+  if (quotas[quotaId]?.aiPublishedCount !== 1) throw new Error('Weekly quota hydration failed.');
+  if (locks[lockId]?.leaseId !== 'emulator-lease') throw new Error('Scheduler lock hydration failed.');
+  if (typeof locks[lockId]?.leaseExpiresAt !== 'string') throw new Error('Scheduler lease timestamp was not normalized.');
+
+  await db.collection(FIRESTORE_AI_COLLECTIONS.aiContentSources).doc(staleSourceId).set({
+    ownerId: AUTHORIZED_OWNER_UID,
+    id: staleSourceId,
+    name: 'Tombstoned source',
+  });
+  await db.collection('aiAutopilotTombstones').doc('sources__' + staleSourceId).set({
+    ownerId: AUTHORIZED_OWNER_UID,
+    key: 'sources__' + staleSourceId,
+    collectionKey: 'sources',
+    recordId: staleSourceId,
+  });
+  const hydrated = await repository.loadCompleteAutopilotStateFromFirestore(db, {
+    version: 1,
+    sources: [],
+    researchQueue: [],
+    drafts: [],
+    settings: DEFAULT_AUTOPILOT_SETTINGS,
+    logs: [],
+    knownExternalArticles: [],
+    weeklyQuotas: {},
+    schedulerLocks: {},
+    pausedOfferIds: [],
+    adminSessions: [],
+    adminSecurityEvents: [],
+  });
+  if (!hydrated.sources.some((item) => item.id === sourceId)) throw new Error('Complete state hydration lost a source.');
+  if (hydrated.sources.some((item) => item.id === staleSourceId)) throw new Error('Tombstoned source was resurrected.');
+  if (!hydrated.drafts.some((item) => item.id === draftId)) throw new Error('Complete state hydration lost a private draft.');
+  if (!hydrated.weeklyQuotas?.[quotaId]) throw new Error('Complete state hydration lost weekly quota state.');
+  if (!hydrated.schedulerLocks?.[lockId]) throw new Error('Complete state hydration lost scheduler lease state.');
+
+  const stored = await db.collection(FIRESTORE_AI_COLLECTIONS.aiResearchQueue).doc(queueId).get();
+  if (stored.data()?.ownerId !== AUTHORIZED_OWNER_UID) throw new Error('Owner scope was not applied.');
+
+  console.log('Firestore repository emulator tests passed.');
+} finally {
+  await Promise.all([
+    db.collection(FIRESTORE_AI_COLLECTIONS.aiContentSources).doc(sourceId).delete(),
+    db.collection(FIRESTORE_AI_COLLECTIONS.aiResearchQueue).doc(queueId).delete(),
+    db.collection(FIRESTORE_AI_COLLECTIONS.aiActivityLogs).doc(logId).delete(),
+    db.collection(FIRESTORE_AI_COLLECTIONS.contentArticles).doc(draftId).delete(),
+    db.collection(FIRESTORE_AI_COLLECTIONS.aiWeeklyQuotas).doc(quotaId).delete(),
+    db.collection(FIRESTORE_AI_COLLECTIONS.aiSchedulerLocks).doc(lockId).delete(),
+    db.collection(FIRESTORE_AI_COLLECTIONS.aiResearchQueue).doc(foreignQueueId).delete(),
+    db.collection(FIRESTORE_AI_COLLECTIONS.aiContentSources).doc(staleSourceId).delete(),
+    db.collection('aiAutopilotTombstones').doc('sources__' + staleSourceId).delete(),
+  ]);
+}

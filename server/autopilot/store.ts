@@ -269,26 +269,39 @@ export async function initializeAutopilotStore(): Promise<AutopilotStoreState> {
     }
     try {
       let migrationSummary: { created: number; existing: number; tombstoned: number } | null = null;
-      if (process.env.FINOVAX_AUTOPILOT_MIGRATE_JSON === 'true') {
+      let legacyState: AutopilotStoreState | null = null;
+      const migrationRequested = process.env.FINOVAX_AUTOPILOT_MIGRATE_JSON === 'true';
+      if (migrationRequested) {
         if (!fs.existsSync(STORE_PATH)) {
           throw new Error('JSON migration was explicitly requested, but no legacy store file exists at the configured path.');
         }
-        // Parse first so malformed legacy data cannot silently become a fresh empty store.
-        JSON.parse(fs.readFileSync(STORE_PATH, 'utf8'));
         activeStorageMode = null;
         memoryStore = null;
-        const legacyState = cloneStoreState(loadAutopilotStore());
+        legacyState = cloneStoreState(loadAutopilotStore());
         activeStorageMode = 'firestore';
+      }
+
+      // Preflight the existing Firestore settings before any migration writes.
+      const existingRemoteSettings = await loadSettingsFromFirestore(db);
+      if (existingRemoteSettings &&
+          (existingRemoteSettings.automationEnabled !== false || existingRemoteSettings.mode !== 'Approval')) {
+        throw new Error('Firestore cutover is blocked until the owner settings are verified as Schedule Paused and Approval mode. No settings or records were changed.');
+      }
+      if (!existingRemoteSettings && !legacyState) {
+        throw new Error('The owner autopilot settings document is missing or not owned by the configured owner. Initialize settings or run an explicitly approved create-only JSON migration before switching storage.');
+      }
+
+      if (!existingRemoteSettings && legacyState) {
+        if (legacyState.settings.automationEnabled !== false || legacyState.settings.mode !== 'Approval') {
+          throw new Error('Legacy JSON settings are not Schedule Paused and Approval mode. Migration was blocked before any Firestore writes.');
+        }
         migrationSummary = await migrateAutopilotStateCreateOnly(db, legacyState);
         console.info('FinovaX legacy migration completed (create-only):', migrationSummary);
       }
 
-      const remoteSettings = await loadSettingsFromFirestore(db);
+      const remoteSettings = existingRemoteSettings || await loadSettingsFromFirestore(db);
       if (!remoteSettings) {
-        throw new Error('The owner autopilot settings document is missing or not owned by the configured owner. Initialize settings or run an explicitly approved create-only JSON migration before switching storage.');
-      }
-      if (remoteSettings.automationEnabled !== false || remoteSettings.mode !== 'Approval') {
-        throw new Error('Firestore cutover is blocked until the owner settings are verified as Schedule Paused and Approval mode. No settings were changed automatically.');
+        throw new Error('Firestore owner settings could not be verified after the migration preflight.');
       }
       const hydrated = await loadCompleteAutopilotStateFromFirestore(db, buildInitialStore());
       firestoreDb = db;

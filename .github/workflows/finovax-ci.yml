@@ -57,5 +57,8 @@ jobs:
       - name: Autopilot regression tests
         run: bun run test:regressions
 
+      - name: Owner API regression tests
+        run: bun run test:owner-api
+
       - name: Topic relevance and freshness tests
         run: bun run test:relevance

@@ -316,6 +316,7 @@ export async function persistAutopilotStore(state: AutopilotStoreState): Promise
     throw new Error('Firestore autopilot storage has not been initialized.');
   }
 
+  const baselineSnapshot = persistedFirestoreSnapshot;
   const snapshot = cloneStoreState(state);
   const operation = firestoreWriteQueue.then(async () => {
     await saveCompleteAutopilotStateToFirestore(firestoreDb!, snapshot);
@@ -328,7 +329,9 @@ export async function persistAutopilotStore(state: AutopilotStoreState): Promise
   try {
     await operation;
   } catch (error) {
-    memoryStore = cloneStoreState(persistedFirestoreSnapshot);
+    if (persistedFirestoreSnapshot === baselineSnapshot) {
+      memoryStore = cloneStoreState(baselineSnapshot);
+    }
     throw error;
   }
 }

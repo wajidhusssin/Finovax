@@ -293,10 +293,15 @@ async function runTopicRelevanceTests() {
   console.log('\n[3B] Testing Topic Freshness, PR/Earnings/IP Disqualification & Research Notes...');
   const freshCheck = evaluateTopicFreshness(new Date(Date.now() - 5 * 86_400_000).toISOString());
   assert.equal(freshCheck.freshnessStatus, 'fresh');
-  const agingCheck = evaluateTopicFreshness(new Date(Date.now() - 200 * 86_400_000).toISOString());
+  const agingCheck = evaluateTopicFreshness(new Date(Date.now() - 20 * 86_400_000).toISOString());
   assert.equal(agingCheck.freshnessStatus, 'aging');
-  const staleCheck = evaluateTopicFreshness(new Date(Date.now() - 420 * 86_400_000).toISOString());
+  const staleCheck = evaluateTopicFreshness(new Date(Date.now() - 45 * 86_400_000).toISOString());
   assert.equal(staleCheck.freshnessStatus, 'stale');
+
+  const thirtyDayBoundary = evaluateTopicFreshness(new Date(Date.now() - 30 * 86_400_000).toISOString());
+  assert.equal(thirtyDayBoundary.freshnessStatus, 'aging', 'Topics at the 30-day limit remain eligible as aging');
+  const thirtyOneDayBoundary = evaluateTopicFreshness(new Date(Date.now() - 31 * 86_400_000).toISOString());
+  assert.equal(thirtyOneDayBoundary.freshnessStatus, 'stale', 'Topics older than 30 days must be stale');
 
   const unknownDateCheck = evaluateTopicFreshness('');
   assert.equal(unknownDateCheck.freshnessStatus, 'unknown', 'Missing publication dates must remain unknown');
@@ -324,7 +329,7 @@ async function runTopicRelevanceTests() {
     'official-gov',
     new Date(Date.now() - 420 * 86_400_000).toISOString()
   );
-  assert.equal(staleEval.isRelevant, false, 'Stale topic >365 days must be rejected');
+  assert.equal(staleEval.isRelevant, false, 'Stale topic beyond the 30-day policy must be rejected');
   assert.equal(staleEval.freshnessStatus, 'stale');
   assert.match(staleEval.rejectionReason || '', /outdated|stale/i);
 

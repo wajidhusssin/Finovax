@@ -33,6 +33,7 @@ import {
 import {
   buildInternalLinkSuggestions,
   findClosestDuplicate,
+  computeTitleSimilarity,
   runQualityAndSafetyAudit,
 } from './qualityGate.ts';
 import {
@@ -133,6 +134,46 @@ export async function runAutopilotCycle(options: {
   activeRunPromise = (async () => {
     const startedAt = new Date().toISOString();
     const store = loadAutopilotStore();
+    // Re-screen legacy queued records against the current relevance, category, and freshness rules.
+    const orderedQueue = [...store.researchQueue].sort(
+      (a, b) => Date.parse(a.discoveredAt || '') - Date.parse(b.discoveredAt || '')
+    );
+    const acceptedQueueTitles: string[] = [];
+    for (const item of orderedQueue) {
+      if (item.status !== 'queued' && item.status !== 'rejected-irrelevant') continue;
+      const evaluation = evaluateTopicRelevance(
+        item.headline,
+        item.summarySnippet,
+        item.sourceOrg,
+        item.sourceUrl,
+        item.sourceReliabilityTier,
+        item.publishedAt
+      );
+      item.relevanceScore = evaluation.relevanceScore;
+      item.rejectionReason = evaluation.rejectionReason;
+      item.sourceReliabilityTier = evaluation.sourceReliabilityTier;
+      item.isConsumerRelevant = evaluation.isRelevant;
+      item.suggestedCategory = evaluation.matchedCategory;
+      item.freshnessStatus = evaluation.freshnessStatus;
+      item.freshnessDays = evaluation.freshnessDays;
+      item.researchNotes = evaluation.researchNotes;
+      if (!evaluation.isRelevant) {
+        item.status = 'rejected-irrelevant';
+      } else {
+        const duplicateTitle = acceptedQueueTitles.find(
+          (title) => computeTitleSimilarity(item.headline, title) >= 0.72
+        );
+        if (duplicateTitle) {
+          item.status = 'duplicate-skipped';
+          item.duplicateOfTitle = duplicateTitle;
+          item.rejectionReason = `Duplicate of \"${duplicateTitle}\"`;
+        } else {
+          item.status = 'queued';
+          item.duplicateOfTitle = null;
+          acceptedQueueTitles.push(item.headline);
+        }
+      }
+    }
     store.settings.lastRunStatus = 'running';
     saveAutopilotStore(store);
 

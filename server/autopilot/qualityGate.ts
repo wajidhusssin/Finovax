@@ -89,6 +89,9 @@ export function findClosestDuplicate(
     ...store.drafts
       .filter((d) => d.id !== excludeDraftId && d.status !== 'Rejected')
       .map((d) => d.title),
+    ...store.researchQueue
+      .filter((q) => q.status !== 'failed' && q.status !== 'duplicate-skipped')
+      .map((q) => q.headline),
   ].filter((title): title is string => typeof title === 'string' && title.trim().length > 0);
 
   for (const existingTitle of comparisonPool) {

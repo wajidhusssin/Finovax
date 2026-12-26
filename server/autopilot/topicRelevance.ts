@@ -19,7 +19,8 @@ export interface TopicRelevanceEvaluation {
 }
 
 export const MINIMUM_CONSUMER_RELEVANCE_SCORE = 65;
-export const MAX_TOPIC_FRESHNESS_DAYS = 365;
+export const MAX_TOPIC_FRESHNESS_DAYS = 30;
+export const FRESH_TOPIC_WINDOW_DAYS = 14;
 
 interface DisqualificationRule {
   id: string;
@@ -312,7 +313,7 @@ export function evaluateTopicFreshness(
   if (ageDays > MAX_TOPIC_FRESHNESS_DAYS) {
     return { freshnessStatus: 'stale', freshnessDays: ageDays };
   }
-  if (ageDays > 90) {
+  if (ageDays > FRESH_TOPIC_WINDOW_DAYS) {
     return { freshnessStatus: 'aging', freshnessDays: ageDays };
   }
   return { freshnessStatus: 'fresh', freshnessDays: ageDays };

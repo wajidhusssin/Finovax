@@ -680,6 +680,55 @@ export type {
  * Performs a read-only Firestore connectivity check. It never creates, updates, or deletes data.
  * Only returns whether the SDK can read the private autopilot settings document.
  */
+/**
+ * Creates only the autopilot settings document when it is missing.
+ * Uses Firestore create() so an existing document is never overwritten.
+ * Autopilot is always initialized paused and in Approval mode.
+ */
+export async function createMissingAutopilotSettingsDocument(
+  settings: AutopilotSettings
+): Promise<{ created: boolean }> {
+  const db = getAdminFirestore();
+  if (!db) throw new Error('Firebase Admin Firestore is not configured.');
+
+  const ref = db
+    .collection(FIRESTORE_AI_COLLECTIONS.aiContentSettings)
+    .doc('autopilot-config');
+
+  const payload = {
+    ownerId: AUTHORIZED_OWNER_UID,
+    automationEnabled: false,
+    mode: 'Approval',
+    weeklyAiLimit: settings.weeklyAiLimit ?? MAX_AI_WEEKLY_QUOTA,
+    scheduleDays: settings.scheduleDays ?? ['Monday', 'Wednesday', 'Friday'],
+    publishHourEt: settings.publishHourEt ?? 9,
+    timezone: 'America/New_York',
+    minQualityScore: Math.max(MIN_AI_PUBLISH_QUALITY_SCORE, settings.minQualityScore ?? MIN_AI_PUBLISH_QUALITY_SCORE),
+    publicDisplayDays: 10,
+    hideBaselineArticles: true,
+    requireApprovalForHighRisk: settings.requireApprovalForHighRisk ?? true,
+    autoInternalLinking: settings.autoInternalLinking ?? true,
+    categoryRotationIndex: settings.categoryRotationIndex ?? 0,
+    lastRunAt: settings.lastRunAt ?? null,
+    nextRunAt: null,
+    lastRunStatus: 'idle',
+    lastRunMessage: 'Initialized safely. Autopilot remains paused pending owner review.',
+    security: sanitizeAdminAutoLogoutSettings(settings.security ?? DEFAULT_ADMIN_AUTO_LOGOUT_SETTINGS),
+    updatedAt: FieldValue.serverTimestamp(),
+  };
+
+  try {
+    await ref.create(payload);
+    return { created: true };
+  } catch (err: unknown) {
+    const code = (err as { code?: number | string })?.code;
+    if (code === 6 || String(code).toLowerCase().includes('already-exists')) {
+      return { created: false };
+    }
+    throw err;
+  }
+}
+
 export async function testAdminFirestoreRead(): Promise<{
   reachable: boolean;
   settingsDocumentExists?: boolean;

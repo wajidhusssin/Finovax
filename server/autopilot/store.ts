@@ -239,6 +239,10 @@ let activeStorageMode: AutopilotStorageMode | null = null;
 let firestoreDb: ReturnType<typeof getAdminFirestore> = null;
 let persistedFirestoreSnapshot: AutopilotStoreState | null = null;
 let firestoreWriteQueue: Promise<void> = Promise.resolve();
+// Fail closed after a durable write error. Shared mutable references may already
+// contain the rejected mutation, so no later snapshot may be allowed to persist
+// until the process restarts and rehydrates from the last committed Firestore state.
+let firestorePersistenceFailure: Error | null = null;
 
 function cloneStoreState(state: AutopilotStoreState): AutopilotStoreState {
   return JSON.parse(JSON.stringify(state)) as AutopilotStoreState;
@@ -249,6 +253,10 @@ function cloneStoreState(state: AutopilotStoreState): AutopilotStoreState {
  * is explicit and fails closed; it never falls back to the ephemeral JSON adapter.
  */
 export async function initializeAutopilotStore(): Promise<AutopilotStoreState> {
+  // A new process/startup hydration is the only supported recovery path after
+  // a persistence failure; never clear this latch during normal request handling.
+  firestorePersistenceFailure = null;
+  firestoreWriteQueue = Promise.resolve();
   const configuredMode = process.env.FINOVAX_AUTOPILOT_STORAGE?.trim().toLowerCase();
   if (process.env.NODE_ENV === 'production' && !configuredMode) {
     throw new Error('Production startup requires FINOVAX_AUTOPILOT_STORAGE=firestore; JSON storage is limited to explicit local/test use.');
@@ -336,21 +344,32 @@ export async function persistAutopilotStore(state: AutopilotStoreState): Promise
   if (!firestoreDb || !persistedFirestoreSnapshot) {
     throw new Error('Firestore autopilot storage has not been initialized.');
   }
+  if (firestorePersistenceFailure) {
+    throw new Error(
+      'Firestore autopilot writes are blocked after a previous durable-write failure. Restart the service to rehydrate the last committed state before retrying.'
+    );
+  }
 
-    const snapshot = cloneStoreState(state);
+  const snapshot = cloneStoreState(state);
   const operation = firestoreWriteQueue.then(async () => {
+    if (firestorePersistenceFailure) {
+      throw new Error(
+        'Firestore autopilot writes are blocked after a previous durable-write failure. Restart the service to rehydrate the last committed state before retrying.'
+      );
+    }
     await saveCompleteAutopilotStateToFirestore(firestoreDb!, snapshot);
     persistedFirestoreSnapshot = cloneStoreState(snapshot);
   });
-  firestoreWriteQueue = operation.catch(() => {
-    // Keep the queue usable; the caller still receives the original rejection.
+  firestoreWriteQueue = operation.catch((error: unknown) => {
+    // Shared in-memory references may already include this failed mutation.
+    // Latch the failure before the next queued operation can take its snapshot
+    // to Firestore. Restart/hydration is required to restore a known-good state.
+    firestorePersistenceFailure ??=
+      error instanceof Error ? error : new Error('Unknown Firestore durable-write failure.');
   });
   try {
     await operation;
   } catch (error) {
-    // Do not replace the shared in-memory object: other in-flight handlers may
-    // still hold references to it. The caller receives the storage failure.
-    // A later successful snapshot can reconcile the current in-memory state.
     throw error;
   }
 }

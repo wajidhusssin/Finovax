@@ -64,7 +64,7 @@ async function readOwnerRecords<T>(
     .collection(collectionName)
     .where('ownerId', '==', AUTHORIZED_OWNER_UID)
     .get();
-  return snapshot.docs.map((doc) => ({ ...doc.data(), id: doc.id }) as T);
+  return snapshot.docs.map((doc) => normalizeFirestoreValue({ ...doc.data(), id: doc.id }) as T);
 }
 
 export async function saveSourcesToFirestore(

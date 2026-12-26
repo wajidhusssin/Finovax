@@ -277,6 +277,8 @@ try {
     db.collection(FIRESTORE_AI_COLLECTIONS.aiContentSources).doc(staleSourceId).delete(),
     db.collection(FIRESTORE_AI_COLLECTIONS.aiContentSources).doc(`${suffix}-concurrent-a`).delete(),
     db.collection(FIRESTORE_AI_COLLECTIONS.aiContentSources).doc(`${suffix}-concurrent-b`).delete(),
+    db.collection(FIRESTORE_AI_COLLECTIONS.aiContentSources).doc(`${suffix}-oversized-failure`).delete(),
+    db.collection(FIRESTORE_AI_COLLECTIONS.aiContentSources).doc(`${suffix}-later-after-failure`).delete(),
     db.collection('aiAutopilotTombstones').doc('sources__' + staleSourceId).delete(),
   ]);
 }

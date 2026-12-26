@@ -140,7 +140,7 @@ export async function saveDraftRecordToFirestore(
 ): Promise<void> {
   if (!id || id.includes('/')) throw new Error('A persisted draft has an invalid document ID.');
   const batch = db.batch();
-  batch.set(db.collection(FIRESTORE_AI_COLLECTIONS.contentArticles).doc(id), {
+  batch.set(db.collection(FIRESTORE_AI_COLLECTIONS.aiAutopilotDrafts).doc(id), {
     ...record,
     ownerId: AUTHORIZED_OWNER_UID,
     updatedAt: FieldValue.serverTimestamp(),
@@ -192,7 +192,7 @@ export async function loadDraftRecordsFromFirestore(
 ): Promise<AutopilotArticleDraft[]> {
   return readOwnerDocuments<AutopilotArticleDraft>(
     db,
-    FIRESTORE_AI_COLLECTIONS.contentArticles
+    FIRESTORE_AI_COLLECTIONS.aiAutopilotDrafts
   );
 }
 
@@ -239,7 +239,7 @@ const METADATA_COLLECTION = 'aiAutopilotMetadata';
 const STORE_COLLECTIONS = {
   sources: DOMAIN_COLLECTIONS.sources,
   researchQueue: DOMAIN_COLLECTIONS.researchQueue,
-  drafts: FIRESTORE_AI_COLLECTIONS.contentArticles,
+  drafts: FIRESTORE_AI_COLLECTIONS.aiAutopilotDrafts,
   logs: DOMAIN_COLLECTIONS.logs,
   weeklyQuotas: FIRESTORE_AI_COLLECTIONS.aiWeeklyQuotas,
   schedulerLocks: FIRESTORE_AI_COLLECTIONS.aiSchedulerLocks,

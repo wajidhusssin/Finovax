@@ -1,0 +1,52 @@
+# FinovaX Firestore Cutover Runbook
+
+## Purpose and safety boundary
+
+This runbook is for a future, owner-approved migration from the Render instance's JSON autopilot store to Firestore. It is not permission to execute the migration.
+
+**Do not merge or change production environment variables until every preflight gate below is satisfied.** Render auto-deploys commits merged to main; production startup now deliberately fails closed unless FINOVAX_AUTOPILOT_STORAGE=firestore is configured. A merge without coordinated configuration can take the live service offline.
+
+The cutover must not scan feeds, generate drafts, publish articles, or enable the schedule. Keep automation paused and mode set to Approval.
+
+## Preflight gates (all required)
+
+- [ ] Confirm the exact Render service and current healthy deployment.
+- [ ] Confirm Firebase project ID and Firestore database are the intended production project/database.
+- [ ] Confirm the existing Render service account can read and write the intended Firestore collections. Never print or paste credential values into logs, chat, or this runbook.
+- [ ] Read the owner settings document and verify automationEnabled=false and mode=Approval.
+- [ ] Confirm the legacy JSON file exists at the configured FINOVAX_AUTOPILOT_STORE_PATH (or the repository default path) on the actual running instance. Do not infer its existence from a prior deployment or local checkout.
+- [ ] Create and verify a recoverable, access-controlled backup of the legacy JSON file. Record its checksum, byte size, timestamp, and secure backup location without recording its contents.
+- [ ] Verify the Firestore free-tier usage and expected migration/read/write volume. Do not enable billing or upgrade a plan.
+- [ ] Confirm no concurrent production deploy, scheduled job, or owner mutation will overlap the cutover.
+- [ ] Obtain explicit owner approval for the specific production configuration change, migration, and deployment.
+
+If the legacy JSON file or a recoverable backup cannot be verified, stop. Do not set the migration flag and do not guess at a source snapshot.
+
+## Deployment coordination
+
+1. Keep PR #7 unmerged until preflight is complete.
+2. Agree on a maintenance window and pause owner mutations; the scheduler must remain paused.
+3. Coordinate the Render environment change and deployment so the new production process starts with Firestore mode explicitly configured. Never deploy the new code without the storage mode variable.
+4. Set FINOVAX_AUTOPILOT_STORAGE=firestore. Set FINOVAX_AUTOPILOT_MIGRATE_JSON=true only for the one-time migration after the exact source file and backup have been verified and explicit approval is recorded.
+5. Do not leave the migration flag enabled for subsequent restarts. Remove it after a successful, verified migration.
+6. Watch startup and application logs for successful hydration. Do not expose secrets or full private article contents in logs.
+
+## Post-cutover verification
+
+- [ ] Confirm the service is healthy and owner authentication still works.
+- [ ] Confirm the settings remain paused and in Approval mode.
+- [ ] Compare owner-scoped record counts by domain (sources, queue, drafts, logs, quotas, leases, sessions/security events, settings, metadata) against the preflight inventory.
+- [ ] Verify representative records and timestamps without exposing private draft bodies.
+- [ ] Confirm a harmless owner setting change persists and survives a controlled restart, only after separate approval for that production test.
+- [ ] Confirm no feed scan, AI generation, publish action, or schedule activation occurred.
+- [ ] Retain the verified backup until the owner explicitly accepts the cutover and the retention period ends.
+
+## Rollback
+
+- Do not switch production back to JSON merely by changing an environment variable: Render's filesystem may be ephemeral and the JSON snapshot may be stale.
+- If Firestore startup or hydration fails, keep automation paused and diagnose the failure. Preserve Firestore documents; do not clear collections or replay a stale snapshot.
+- Restore service only through an owner-approved recovery plan using the verified backup and a deliberate deployment. Never perform an automatic destructive rollback.
+
+## Current readiness
+
+As of this runbook's creation, the PR implementation has passed its Firestore Emulator, typecheck, build, autopilot, owner API, and topic relevance/freshness checks. Production Firestore settings, the legacy JSON file on the live instance, a recoverable backup, and the coordinated Render environment change have **not** been verified. The cutover is therefore **not ready**.

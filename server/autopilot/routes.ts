@@ -11,6 +11,7 @@ import { getArchivedBaselineArticles } from './baselineArchive.ts';
 import { fetchFeedFromSource, validateSafeExternalUrl } from './feedMonitor.ts';
 import {
   getAdminFirestoreStatus,
+  createMissingAutopilotSettingsDocument,
   testAdminFirestoreRead,
   loadSecuritySettingsFromAdminFirestore,
   saveSecuritySettingsToAdminFirestore,
@@ -104,6 +105,25 @@ export function createAutopilotRouter(): express.Router {
       ...(result.reachable ? { settingsDocumentExists: result.settingsDocumentExists } : { error: result.error }),
       readOnly: true,
     });
+  });
+
+  // Explicit owner action: create ONLY the missing settings document, never overwrite it.
+  router.post('/autopilot/firestore/initialize-settings', async (_req, res) => {
+    try {
+      const result = await createMissingAutopilotSettingsDocument(loadAutopilotStore().settings);
+      res.status(result.created ? 201 : 200).json({
+        ok: true,
+        created: result.created,
+        alreadyExists: !result.created,
+        automationEnabled: false,
+        mode: 'Approval',
+      });
+    } catch {
+      res.status(503).json({
+        ok: false,
+        error: 'Unable to initialize the missing autopilot settings document. No other Firestore records were changed.',
+      });
+    }
   });
 
   // Owner-only private endpoint for reading the 6 hidden baseline articles

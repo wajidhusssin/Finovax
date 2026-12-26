@@ -60,11 +60,7 @@ async function readOwnerRecords<T>(
   db: Firestore,
   collectionName: string
 ): Promise<T[]> {
-  const snapshot = await db
-    .collection(collectionName)
-    .where('ownerId', '==', AUTHORIZED_OWNER_UID)
-    .get();
-  return snapshot.docs.map((doc) => normalizeFirestoreValue({ ...doc.data(), id: doc.id }) as T);
+  return readOwnerDocuments<T>(db, collectionName);
 }
 
 export async function saveSourcesToFirestore(

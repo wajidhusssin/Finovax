@@ -11,6 +11,7 @@ const repository = await import('../server/autopilot/firestoreRepository.ts');
 const { FIRESTORE_AI_COLLECTIONS } = await import('../server/autopilot/firestoreStore.ts');
 const { AUTHORIZED_OWNER_UID } = await import('../server/autopilot/backendValidator.ts');
 const { Timestamp } = await import('firebase-admin/firestore');
+const { DEFAULT_AUTOPILOT_SETTINGS } = await import('../server/autopilot/store.ts');
 
 const db = getAdminFirestore();
 if (!db) throw new Error('Firestore Emulator could not be initialized.');
@@ -49,11 +50,10 @@ try {
   await repository.saveResearchQueueToFirestore(db, [queueItem]);
   await repository.saveExecutionLogsToFirestore(db, [log]);
   await repository.saveSettingsToFirestore(db, {
+    ...DEFAULT_AUTOPILOT_SETTINGS,
     automationEnabled: false,
     mode: 'Approval',
-    minQualityScore: 85,
-    weeklyAiLimit: 3,
-  } as never);
+  });
   await repository.saveDraftRecordToFirestore(db, draftId, {
     id: draftId,
     title: 'Private emulator draft',

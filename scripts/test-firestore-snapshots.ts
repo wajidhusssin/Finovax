@@ -71,6 +71,23 @@ try {
     throw new Error('Manifest did not resolve to the winning concurrent generation.');
   }
 
+  await manifestRef.set({ ownerId: 'unexpected-owner', activeGenerationId: 'foreign-generation', revision: 99 });
+  let rejectedForeignRead = false;
+  let rejectedForeignWrite = false;
+  try {
+    await loadVersionedAutopilotSnapshot(db);
+  } catch {
+    rejectedForeignRead = true;
+  }
+  try {
+    await saveVersionedAutopilotSnapshot(db, base as any);
+  } catch {
+    rejectedForeignWrite = true;
+  }
+  if (!rejectedForeignRead || !rejectedForeignWrite) {
+    throw new Error('A manifest with a mismatched owner identity was not rejected fail-closed.');
+  }
+
   console.log('Versioned Firestore snapshot emulator tests passed.');
 } finally {
   await manifestRef.delete();

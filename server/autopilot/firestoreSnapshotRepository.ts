@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { FieldValue, type Firestore } from 'firebase-admin/firestore';
+import { FieldValue, type DocumentReference, type Firestore } from 'firebase-admin/firestore';
 import { AUTHORIZED_OWNER_UID } from './backendValidator.ts';
 import type { AutopilotStoreState } from './types.ts';
 
@@ -16,7 +16,7 @@ function payloadOf(state: AutopilotStoreState): Payload {
 function validateId(id: string) {
   if (!id || id.includes('/')) throw new Error('Snapshot contains an invalid record ID.');
 }
-async function writeDomain(db: Firestore, generation: FirebaseFirestore.DocumentReference, domain: Domain, records: readonly { id: string }[]) {
+async function writeDomain(db: Firestore, generation: DocumentReference, domain: Domain, records: readonly { id: string }[]) {
   for (let offset = 0; offset < records.length; offset += 400) {
     const batch = db.batch();
     for (const record of records.slice(offset, offset + 400)) {
@@ -85,6 +85,7 @@ export async function loadVersionedAutopilotSnapshot(db: Firestore): Promise<Pay
   const header = headerSnapshot.data();
   if (!headerSnapshot.exists || header?.ownerId !== AUTHORIZED_OWNER_UID || header.status !== 'committed' || header.generationId !== pointer.activeGenerationId) throw new Error('The active owner snapshot generation is missing or uncommitted.');
   const counts = header.counts as Record<Domain, number>;
+  if (!counts || DOMAINS.some((domain) => !Number.isInteger(counts[domain]) || counts[domain] < 0)) throw new Error('The active owner snapshot has invalid record counts.');
   const [sources, researchQueue, drafts, logs] = await Promise.all([
     readDomain<AutopilotStoreState['sources'][number]>(generation, 'sources', counts?.sources),
     readDomain<AutopilotStoreState['researchQueue'][number]>(generation, 'researchQueue', counts?.researchQueue),

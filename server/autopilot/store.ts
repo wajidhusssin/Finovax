@@ -12,7 +12,8 @@ import {
   sanitizeAdminAutoLogoutSettings,
 } from '../../src/utils/adminSecuritySettings.ts';
 import { getAdminFirestore } from './firestoreStore.ts';
-import { loadCompleteAutopilotStateFromFirestore, loadSettingsFromFirestore, migrateAutopilotStateCreateOnly, saveCompleteAutopilotStateToFirestore } from './firestoreRepository.ts';
+import { loadCompleteAutopilotStateFromFirestore, loadSettingsFromFirestore, migrateAutopilotStateCreateOnly } from './firestoreRepository.ts';
+import { loadVersionedAutopilotSnapshot, saveVersionedAutopilotSnapshot } from './firestoreSnapshotRepository.ts';
 import type {
   AutopilotArticleDraft,
   AutopilotExecutionLog,
@@ -312,7 +313,12 @@ export async function initializeAutopilotStore(): Promise<AutopilotStoreState> {
       if (!remoteSettings) {
         throw new Error('Firestore owner settings could not be verified after the migration preflight.');
       }
-      const hydrated = await loadCompleteAutopilotStateFromFirestore(db, buildInitialStore());
+      const legacyHydrated = await loadCompleteAutopilotStateFromFirestore(db, buildInitialStore());
+      const committedSnapshot = await loadVersionedAutopilotSnapshot(db);
+      const hydrated = committedSnapshot ? {
+        ...legacyHydrated,
+        ...committedSnapshot,
+      } : legacyHydrated;
       firestoreDb = db;
       memoryStore = hydrated;
       persistedFirestoreSnapshot = cloneStoreState(hydrated);
@@ -357,7 +363,7 @@ export async function persistAutopilotStore(state: AutopilotStoreState): Promise
         'Firestore autopilot writes are blocked after a previous durable-write failure. Restart the service to rehydrate the last committed state before retrying.'
       );
     }
-    await saveCompleteAutopilotStateToFirestore(firestoreDb!, snapshot);
+    await saveVersionedAutopilotSnapshot(firestoreDb!, snapshot);
     persistedFirestoreSnapshot = cloneStoreState(snapshot);
   });
   firestoreWriteQueue = operation.catch((error: unknown) => {

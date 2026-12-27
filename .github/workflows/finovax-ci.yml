@@ -48,6 +48,9 @@ jobs:
       - name: Firestore repository integration tests
         run: npx --yes firebase-tools@14 emulators:exec --config firebase.emulator.json --only firestore --project finovax-repository-test "FIRESTORE_EMULATOR_HOST=127.0.0.1:8085 GCLOUD_PROJECT=finovax-repository-test bunx tsx scripts/test-firestore-repository.ts"
 
+      - name: Versioned Firestore snapshot integration tests
+        run: npx --yes firebase-tools@14 emulators:exec --config firebase.emulator.json --only firestore --project finovax-snapshot-test "FIRESTORE_EMULATOR_HOST=127.0.0.1:8085 GCLOUD_PROJECT=finovax-snapshot-test bunx tsx scripts/test-firestore-snapshots.ts"
+
       - name: TypeScript validation
         run: bun run lint
 

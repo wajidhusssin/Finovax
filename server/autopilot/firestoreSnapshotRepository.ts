@@ -41,7 +41,13 @@ async function readDomain<T>(generation: FirebaseFirestore.DocumentReference, do
 export async function saveVersionedAutopilotSnapshot(db: Firestore, state: AutopilotStoreState): Promise<Manifest> {
   const manifestRef = db.collection(MANIFESTS).doc(AUTHORIZED_OWNER_UID);
   const manifestSnapshot = await manifestRef.get();
-  const current = manifestSnapshot.exists && manifestSnapshot.data()?.ownerId === AUTHORIZED_OWNER_UID ? manifestSnapshot.data() as Manifest : null;
+  if (manifestSnapshot.exists && manifestSnapshot.data()?.ownerId !== AUTHORIZED_OWNER_UID) {
+    throw new Error('The owner snapshot manifest identity is invalid; refusing to overwrite it.');
+  }
+  const current = manifestSnapshot.exists ? manifestSnapshot.data() as Manifest : null;
+  if (current && (!Number.isInteger(current.revision) || current.revision < 1 || !current.activeGenerationId)) {
+    throw new Error('The owner snapshot manifest is invalid; refusing to publish over it.');
+  }
   const baseRevision = current?.revision ?? 0;
   const generationId = randomUUID();
   const generation = db.collection(GENERATIONS).doc(generationId);
@@ -77,7 +83,10 @@ export async function saveVersionedAutopilotSnapshot(db: Firestore, state: Autop
 /** Read only the active manifest generation; null means legacy collections are still authoritative. */
 export async function loadVersionedAutopilotSnapshot(db: Firestore): Promise<Payload | null> {
   const manifest = await db.collection(MANIFESTS).doc(AUTHORIZED_OWNER_UID).get();
-  if (!manifest.exists || manifest.data()?.ownerId !== AUTHORIZED_OWNER_UID) return null;
+  if (!manifest.exists) return null;
+  if (manifest.data()?.ownerId !== AUTHORIZED_OWNER_UID) {
+    throw new Error('The owner snapshot manifest identity is invalid; refusing legacy fallback.');
+  }
   const pointer = manifest.data() as Manifest;
   if (!pointer.activeGenerationId || !Number.isInteger(pointer.revision) || pointer.revision < 1) throw new Error('The owner snapshot manifest is invalid; refusing legacy fallback.');
   const generation = db.collection(GENERATIONS).doc(pointer.activeGenerationId);
